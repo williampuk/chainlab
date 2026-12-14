@@ -5,7 +5,8 @@ use secp256k1::{Secp256k1, rand};
 // This saved block and timestamp are historical, so the example stays offline.
 // Keep both values fixed between printing a digest and testing its signature.
 const BLOCK_ID_HEX: &str = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565";
-const TIMESTAMP_MS: i64 = 1_797_221_454_000;
+const TIMESTAMP_MS: i64 = 1_797_221_454_000; // Set to 0 for the current time.
+const LIFETIME_MS: i64 = 60_000; // Milliseconds until expiration.
 const FEE_LIMIT_SUN: i64 = 100_000_000; // Only used for contract calls.
 
 fn fixture_transaction(sender: Address, call: Call) -> Transaction {
@@ -13,7 +14,19 @@ fn fixture_transaction(sender: Address, call: Call) -> Transaction {
     let mut block_id = [0_u8; 32];
     hex::decode_to_slice(BLOCK_ID_HEX, &mut block_id)
         .expect("BLOCK_ID_HEX must contain exactly 64 hex digits without 0x");
-    Transaction::build_shasta(sender, call, block_id, TIMESTAMP_MS, FEE_LIMIT_SUN)
+    // Read the clock once so all builds in this run share a timestamp.
+    static START_MS: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    });
+    let now = if TIMESTAMP_MS == 0 {
+        *START_MS
+    } else {
+        TIMESTAMP_MS
+    };
+    Transaction::build_shasta_with_lifetime(sender, call, block_id, now, LIFETIME_MS, FEE_LIMIT_SUN)
         .expect("invalid Shasta transaction fixture")
 }
 
@@ -95,7 +108,33 @@ fn vectors() {
         "e44b5d006c00334c243328c9c520b6d39634da64eb65b103241216054b951782",
         "14e73c867e0b51e3277f3d02b40f242c8e8429653edbe65135c639b38750cbcb",
     ];
-    for (call, want) in cases().into_iter().zip(expected) {
+    let token_call = Call {
+        method: Method::Transfer,
+        token: address(3),
+        to: address(2),
+        amount: 50,
+    };
+    let fixed = [
+        Call {
+            method: Method::Native,
+            amount: 1_000_000,
+            ..token_call
+        }, // 1 TRX in sun
+        token_call,
+        Call {
+            method: Method::Approve,
+            ..token_call
+        },
+        Call {
+            method: Method::TransferFrom(address(4)),
+            ..token_call
+        },
+        Call {
+            method: Method::ApproveFrom(address(4)),
+            ..token_call
+        },
+    ];
+    for (call, want) in fixed.into_iter().zip(expected) {
         let tx = Transaction::build(address(1), call).unwrap();
         assert_eq!(hex::encode(tx.hash), want);
     }
@@ -108,6 +147,7 @@ fn external_signature() {
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
     let sender = hex::decode(owner_hex).unwrap().try_into().unwrap();
     let tx = fixture_transaction(sender, cases()[0]);
+    println!("TIMESTAMP_MS={}", tx.json["raw_data"]["timestamp"]);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {
         return;

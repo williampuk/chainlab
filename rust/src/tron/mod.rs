@@ -28,6 +28,7 @@ impl Transaction {
             &[0x12, 0x34],
             &[1, 2, 3, 4, 5, 6, 7, 8],
             1_700_000_000_000,
+            1_700_000_060_000,
             100_000_000,
         )
     }
@@ -41,18 +42,38 @@ impl Transaction {
         now: i64,
         fee: i64,
     ) -> Result<Self, &'static str> {
-        if block_id == [0; 32]
-            || now <= 0
-            || now.checked_add(60_000).is_none()
-            || (!matches!(call.method, Method::Native) && fee <= 0)
-        {
+        Self::build_shasta_with_lifetime(owner, call, block_id, now, 60_000, fee)
+    }
+
+    /// Expiration is the Unix timestamp plus the lifetime, both in milliseconds.
+    pub fn build_shasta_with_lifetime(
+        owner: Address,
+        call: Call,
+        block_id: [u8; 32],
+        now: i64,
+        lifetime_ms: i64,
+        fee: i64,
+    ) -> Result<Self, &'static str> {
+        let expiration = now
+            .checked_add(lifetime_ms)
+            .filter(|&end| end > now)
+            .ok_or("expected a positive lifetime that fits in Unix milliseconds")?;
+        if block_id == [0; 32] || now <= 0 || (!matches!(call.method, Method::Native) && fee <= 0) {
             return Err(
                 "expected a recent block ID, Unix milliseconds and positive contract fee limit",
             );
         }
         // The first eight bytes encode height. Keep its low two bytes and
         // the next eight bytes of the block ID for replay protection.
-        Self::encode(owner, call, &block_id[6..8], &block_id[8..16], now, fee)
+        Self::encode(
+            owner,
+            call,
+            &block_id[6..8],
+            &block_id[8..16],
+            now,
+            expiration,
+            fee,
+        )
     }
 
     fn encode(
@@ -61,6 +82,7 @@ impl Transaction {
         reference: &[u8],
         block: &[u8],
         now: i64,
+        expiration: i64,
         fee: i64,
     ) -> Result<Self, &'static str> {
         if call.amount <= 0 {
@@ -98,10 +120,9 @@ impl Transaction {
         int64::encode(1, &id, &mut contract);
         bytes::encode(2, &param, &mut contract);
 
-        // Expire after one minute. Rebuild and sign again if time runs out.
+        // Rebuild and sign again if time runs out.
         let reference = reference.to_vec();
         let block = block.to_vec();
-        let expiration = now + 60_000;
         let mut desc = json!({
             "timestamp": now,
             "expiration": expiration,

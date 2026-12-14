@@ -53,22 +53,30 @@ type Transaction struct {
 
 // Build fixes the block reference and clock for reproducible tests.
 func Build(owner Address, c Call) (*Transaction, error) {
-	return encode(owner, c, []byte{0x12, 0x34}, []byte{1, 2, 3, 4, 5, 6, 7, 8}, 1_700_000_000_000, 100_000_000)
+	return encode(owner, c, []byte{0x12, 0x34}, []byte{1, 2, 3, 4, 5, 6, 7, 8}, 1_700_000_000_000, 1_700_000_060_000, 100_000_000)
 }
 
 // BuildShasta expects the 32 decoded bytes of blockID from Shasta's getnowblock.
 // The caller selects the network by choosing the node. TRON has no ETH-style chain ID.
 // now is Unix time in milliseconds. fee is the contract energy fee cap in sun.
 func BuildShasta(owner Address, c Call, blockID [32]byte, now, fee int64) (*Transaction, error) {
-	if blockID == [32]byte{} || now <= 0 || now > 1<<63-1-60000 || (c.Method != Native && fee <= 0) {
+	return BuildShastaWithLifetime(owner, c, blockID, now, 60_000, fee)
+}
+
+// BuildShastaWithLifetime sets expiration to now plus lifetimeMS, both in milliseconds.
+func BuildShastaWithLifetime(owner Address, c Call, blockID [32]byte, now, lifetimeMS, fee int64) (*Transaction, error) {
+	if lifetimeMS <= 0 || now > 1<<63-1-lifetimeMS {
+		return nil, errors.New("expected a positive lifetime that fits in Unix milliseconds")
+	}
+	if blockID == [32]byte{} || now <= 0 || (c.Method != Native && fee <= 0) {
 		return nil, errors.New("expected a recent block ID, Unix milliseconds and positive contract fee limit")
 	}
 	// The first eight bytes encode block height. Keep its low two bytes
 	// and the following eight bytes of the block ID for replay protection.
-	return encode(owner, c, blockID[6:8], blockID[8:16], now, fee)
+	return encode(owner, c, blockID[6:8], blockID[8:16], now, now+lifetimeMS, fee)
 }
 
-func encode(owner Address, c Call, ref, block []byte, now, fee int64) (*Transaction, error) {
+func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64) (*Transaction, error) {
 	if c.Amount <= 0 {
 		return nil, errors.New("expected positive base units")
 	}
@@ -93,12 +101,12 @@ func encode(owner Address, c Call, ref, block []byte, now, fee int64) (*Transact
 	url := "type.googleapis.com/protocol." + name
 	param := blob(blob(nil, 1, []byte(url)), 2, payload)
 	contract := blob(number(nil, 1, id), 2, param)
-	// Expire one minute after construction. Rebuild and sign again if time runs out.
-	desc := object{"ref_block_bytes": x(ref), "ref_block_hash": x(block), "expiration": now + 60000, "timestamp": now,
+	// Rebuild and sign again if time runs out.
+	desc := object{"ref_block_bytes": x(ref), "ref_block_hash": x(block), "expiration": expiration, "timestamp": now,
 		"contract": []object{{"type": name, "parameter": object{"type_url": url, "value": value}}}}
 	// Field numbers follow protocol.Transaction.raw, in wire order.
 	raw := blob(blob(nil, 1, ref), 4, block)
-	raw = number(blob(number(raw, 8, now+60000), 11, contract), 14, now)
+	raw = number(blob(number(raw, 8, expiration), 11, contract), 14, now)
 	if c.Method != Native {
 		raw = number(raw, 18, fee)
 		desc["fee_limit"] = fee

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"testing"
+	"time"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
@@ -12,9 +13,13 @@ import (
 // Keep these inputs unchanged between printing a digest and verifying its signature.
 const (
 	blockIDHex  = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565"
-	timestampMS = 1_797_221_454_000 // Unix time in milliseconds
+	timestampMS = 1_797_221_454_000 // Unix milliseconds. Set to 0 for the current time.
+	lifetimeMS  = 60_000            // Milliseconds until expiration
 	feeLimitSun = 100_000_000       // Only used for contract calls
 )
+
+// Read the clock once so every build in this run uses the same timestamp.
+var startMS = time.Now().UnixMilli()
 
 func fixtureTransaction(t *testing.T, owner Address, call Call) *Transaction {
 	t.Helper()
@@ -24,7 +29,11 @@ func fixtureTransaction(t *testing.T, owner Address, call Call) *Transaction {
 	if err != nil || len(id) != 32 {
 		t.Fatal("blockIDHex must contain exactly 64 hex digits without 0x")
 	}
-	tx, err := BuildShasta(owner, call, [32]byte(id), timestampMS, feeLimitSun)
+	now := int64(timestampMS)
+	if now == 0 {
+		now = startMS
+	}
+	tx, err := BuildShastaWithLifetime(owner, call, [32]byte(id), now, lifetimeMS, feeLimitSun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +95,16 @@ func TestVectors(t *testing.T) {
 		"e44b5d006c00334c243328c9c520b6d39634da64eb65b103241216054b951782",
 		"14e73c867e0b51e3277f3d02b40f242c8e8429653edbe65135c639b38750cbcb",
 	}
-	for i, c := range cases[:len(want)] {
+	recipient := Address{19: 2}
+	vectors := []Call{
+		{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
+		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
+		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
+		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+	}
+
+	for i, c := range vectors {
 		tx, err := Build(Address{19: 1}, c)
 		if err != nil {
 			t.Fatal(err)
@@ -105,6 +123,7 @@ func TestExternalSignature(t *testing.T) {
 		t.Fatal("invalid owner")
 	}
 	tx := fixtureTransaction(t, Address(addr), cases[0])
+	t.Logf("timestampMS=%v", tx.description["timestamp"])
 	t.Logf("sign this digest once: %x", tx.Hash)
 	if signatureHex == "" {
 		t.Skip("placeholder signature")
