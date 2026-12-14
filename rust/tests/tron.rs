@@ -1,4 +1,4 @@
-use chainlab::tron::{Address, Call, Method, Transaction, owner};
+use chainlab::tron::{Address, Call, Method, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
 // Paste Shasta's full blockID here (64 hex digits, without 0x).
@@ -36,11 +36,15 @@ fn address(last: u8) -> Address {
     a
 }
 
+// Replace these placeholders with T... Base58Check or 41-prefixed hex. Amounts are in base units.
+const TRC20_CONTRACT: &str = "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg";
+const RECIPIENT_ADDRESS: &str = "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH";
+
 fn cases() -> [Call; 5] {
     let token_call = Call {
         method: Method::Transfer,
-        token: address(3),
-        to: address(2),
+        token: parse_address(TRC20_CONTRACT).expect("invalid TRC20_CONTRACT"),
+        to: parse_address(RECIPIENT_ADDRESS).expect("invalid RECIPIENT_ADDRESS"),
         amount: 50,
     };
     [
@@ -143,14 +147,61 @@ fn vectors() {
 #[test]
 #[ignore = "replace the owner and signature placeholders"]
 fn external_signature() {
+    // Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
+    let public_key = "";
+    let case_index = 0; // 0 native, 1 token transfer, 2 approve
+    // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
-    let sender = hex::decode(owner_hex).unwrap().try_into().unwrap();
-    let tx = fixture_transaction(sender, cases()[0]);
+    let sender = if public_key.is_empty() {
+        parse_address(owner_hex).expect("invalid owner")
+    } else {
+        chainlab::shared::load_owner(public_key).expect("invalid signer public key")
+    };
+    let tx = fixture_transaction(sender, cases()[case_index]);
     println!("TIMESTAMP_MS={}", tx.json["raw_data"]["timestamp"]);
+    println!("owner={} unsigned={}", hex::encode(sender), tx.json);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {
         return;
     }
-    assert!(tx.verify(&hex::decode(signature_hex).unwrap()));
+    let signed = tx
+        .with_signature(&hex::decode(signature_hex).unwrap())
+        .expect("invalid signature");
+    println!(
+        "signed={}\nbytes={}",
+        signed.json,
+        hex::encode(signed.bytes)
+    );
+}
+
+#[test]
+fn contract_address() {
+    let base58 = "T9yD14Nj9j7xAB4dbGeiX9h8unkKsN8FyA";
+    let full = "410000000000000000000000000000000000000005";
+    for text in [base58, full, &full[2..]] {
+        let token = parse_address(text).unwrap();
+        assert_eq!(token, address(5));
+        let tx = Transaction::build(
+            address(1),
+            Call {
+                method: Method::Transfer,
+                token,
+                to: address(2),
+                amount: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tx.json["raw_data"]["contract"][0]["parameter"]["value"]["contract_address"],
+            full
+        );
+    }
+    for bad in [
+        "T9yD14Nj9j7xAB4dbGeiX9h8unkKsN8FyB",
+        "420000000000000000000000000000000000000005",
+        "T0",
+    ] {
+        assert!(parse_address(bad).is_err());
+    }
 }

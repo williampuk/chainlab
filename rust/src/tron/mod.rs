@@ -1,5 +1,7 @@
 //! Offline TRON examples for a single owner using the default permission.
+mod address;
 pub use crate::shared::{Address, Call, Method, owner};
+pub use address::parse_address;
 use prost::encoding::{bytes, int64};
 use secp256k1::SecretKey;
 use serde_json::{Value, json};

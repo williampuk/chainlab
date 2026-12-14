@@ -13,6 +13,54 @@ pub fn owner(key: &PublicKey) -> Address {
         .unwrap()
 }
 
+/// Accept raw SEC1 or DER SubjectPublicKeyInfo. These canonical headers
+/// require id-ecPublicKey, named curve secp256k1 and zero unused bits.
+pub fn owner_from_public_key(data: &[u8]) -> Result<Address, &'static str> {
+    const COMPRESSED: &[u8] = b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00";
+    const UNCOMPRESSED: &[u8] = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00";
+    let point = match data.len() {
+        56 => data
+            .strip_prefix(COMPRESSED)
+            .ok_or("invalid compressed secp256k1 SPKI")?,
+        88 => data
+            .strip_prefix(UNCOMPRESSED)
+            .ok_or("invalid uncompressed secp256k1 SPKI")?,
+        _ => data,
+    };
+    if !matches!(
+        (point.len(), point.first()),
+        (33, Some(2 | 3)) | (65, Some(4))
+    ) {
+        return Err("expected a secp256k1 SEC1 public key or DER SubjectPublicKeyInfo");
+    }
+    let key = PublicKey::from_slice(point).map_err(|_| "invalid secp256k1 point")?;
+    Ok(owner(&key))
+}
+
+/// Read Base64 DER, hex or @path to a binary public key.
+pub fn load_owner(input: &str) -> Result<Address, Box<dyn std::error::Error>> {
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+    };
+    let input = input.trim();
+    let data = if let Some(path) = input.strip_prefix('@') {
+        std::fs::read(path)?
+    } else if input.starts_with('M') {
+        // A DER SEQUENCE starts with 0x30, which always encodes to an initial M.
+        let encoded = input.split_whitespace().collect::<String>();
+        let engine = if encoded.ends_with('=') {
+            STANDARD
+        } else {
+            STANDARD_NO_PAD
+        };
+        engine.decode(encoded)?
+    } else {
+        hex::decode(input.strip_prefix("0x").unwrap_or(input))?
+    };
+    Ok(owner_from_public_key(&data)?)
+}
+
 #[derive(Clone, Copy)]
 pub enum Method {
     Native,

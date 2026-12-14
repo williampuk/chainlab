@@ -5,6 +5,14 @@ use secp256k1::SecretKey;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 
+/// Accept 20-byte hex with an optional 0x prefix. Case is ignored.
+pub fn parse_address(text: &str) -> Result<Address, &'static str> {
+    let mut addr = [0; 20];
+    hex::decode_to_slice(text.strip_prefix("0x").unwrap_or(text), &mut addr)
+        .map_err(|_| "expected 40 Ethereum hex digits with optional 0x")?;
+    Ok(addr)
+}
+
 // RLP integers omit leading zeros. Zero becomes an empty byte string.
 fn minimal(bytes: &[u8]) -> &[u8] {
     &bytes[bytes.iter().take_while(|&&b| b == 0).count()..]

@@ -1,11 +1,13 @@
 package tron
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
 
+	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
@@ -40,13 +42,27 @@ func fixtureTransaction(t *testing.T, owner Address, call Call) *Transaction {
 	return tx
 }
 
-var recipient = Address{19: 2}
-var cases = []Call{
-	{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
-	{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
-	{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
-	{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
-	{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+// Replace these placeholders with T... Base58Check or 41-prefixed hex. Amounts are in base units.
+const trc20Contract = "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"
+const recipientAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"
+
+func cases(t *testing.T) []Call {
+	t.Helper()
+	token, err := ParseAddress(trc20Contract)
+	if err != nil {
+		t.Fatalf("trc20Contract: %v", err)
+	}
+	recipient, err := ParseAddress(recipientAddress)
+	if err != nil {
+		t.Fatalf("recipientAddress: %v", err)
+	}
+	return []Call{
+		{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
+		{Method: Transfer, Token: token, To: recipient, Amount: 50},
+		{Method: Approve, Token: token, To: recipient, Amount: 50},
+		{Method: TransferFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: ApproveFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
+	}
 }
 
 func TestTransactions(t *testing.T) {
@@ -56,7 +72,7 @@ func TestTransactions(t *testing.T) {
 	}
 	defer key.Zero()
 	owner := Owner(key.PubKey())
-	for _, c := range cases {
+	for _, c := range cases(t) {
 		t.Run(string(c.Method), func(t *testing.T) {
 			tx := fixtureTransaction(t, owner, c)
 			signed, err := tx.Sign(key)
@@ -116,20 +132,58 @@ func TestVectors(t *testing.T) {
 }
 
 func TestExternalSignature(t *testing.T) {
-	const ownerHex = "0000000000000000000000000000000000000001" // replace with your 20 bytes
-	const signatureHex = ""                                     // paste R || S || recovery ID here
-	addr, err := hex.DecodeString(ownerHex)
-	if err != nil || len(addr) != 20 {
-		t.Fatal("invalid owner")
+	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
+	const publicKey = ""
+	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
+	const caseIndex = 0                                         // 0 native, 1 token transfer, 2 approve
+	const signatureHex = ""                                     // R || S || recovery ID
+	var sender Address
+	var err error
+	if publicKey != "" {
+		sender, err = shared.LoadOwner(publicKey)
+	} else {
+		sender, err = ParseAddress(ownerHex)
 	}
-	tx := fixtureTransaction(t, Address(addr), cases[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := fixtureTransaction(t, sender, cases(t)[caseIndex])
 	t.Logf("timestampMS=%v", tx.description["timestamp"])
+	t.Logf("owner=%x unsigned=%s", sender, tx.JSON)
 	t.Logf("sign this digest once: %x", tx.Hash)
 	if signatureHex == "" {
 		t.Skip("placeholder signature")
 	}
 	sig, err := hex.DecodeString(signatureHex)
-	if err != nil || !tx.Verify(sig) {
-		t.Fatal("invalid signature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := tx.WithSignature(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("signed=%s\nbytes=%x", signed.JSON, signed.Bytes)
+}
+
+func TestContractAddress(t *testing.T) {
+	const base58 = "T9yD14Nj9j7xAB4dbGeiX9h8unkKsN8FyA"
+	const full = "410000000000000000000000000000000000000005"
+	for _, text := range []string{base58, full, full[2:]} {
+		token, err := ParseAddress(text)
+		if err != nil || token != (Address{19: 5}) {
+			t.Fatalf("%s: %x %v", text, token, err)
+		}
+		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(tx.JSON, []byte(`"contract_address":"`+full+`"`)) {
+			t.Fatal(string(tx.JSON))
+		}
+	}
+	for _, bad := range []string{base58[:33] + "B", "42" + full[2:], "T0"} {
+		if _, err := ParseAddress(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
 	}
 }

@@ -6,16 +6,31 @@ import (
 	"encoding/json"
 	"testing"
 
+	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
-var recipient = Address{19: 2}
-var cases = []Call{
-	{Method: Native, To: recipient, Amount: 1_000_000_000_000_000_000}, // 1 ETH in wei
-	{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
-	{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
-	{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
-	{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+// Replace these placeholders with 0x + 40 hex digits. Amounts are in base units.
+const erc20Contract = "0x0000000000000000000000000000000000000003"
+const recipientAddress = "0x0000000000000000000000000000000000000002"
+
+func cases(t *testing.T) []Call {
+	t.Helper()
+	token, err := ParseAddress(erc20Contract)
+	if err != nil {
+		t.Fatalf("erc20Contract: %v", err)
+	}
+	recipient, err := ParseAddress(recipientAddress)
+	if err != nil {
+		t.Fatalf("recipientAddress: %v", err)
+	}
+	return []Call{
+		{Method: Native, To: recipient, Amount: 1_000_000_000_000_000_000}, // 1 ETH in wei
+		{Method: Transfer, Token: token, To: recipient, Amount: 50},
+		{Method: Approve, Token: token, To: recipient, Amount: 50},
+		{Method: TransferFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: ApproveFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
+	}
 }
 
 func TestTransactions(t *testing.T) {
@@ -25,7 +40,7 @@ func TestTransactions(t *testing.T) {
 	}
 	defer key.Zero()
 	owner := Owner(key.PubKey())
-	for _, c := range cases {
+	for _, c := range cases(t) {
 		t.Run(string(c.Method), func(t *testing.T) {
 			tx, err := Build(owner, c)
 			if err != nil {
@@ -66,7 +81,16 @@ func TestVectors(t *testing.T) {
 		"0fa1421549d4072f4e853afdd4bad3eb839a6791076aaea5538b1039d185bbb2",
 		"1e915a7f46be38c37c996c9b2112bae164fc2de167d215445a8c47a5eb07f88a",
 	}
-	for i, c := range cases[:len(want)] {
+	recipient := Address{19: 2}
+	vectors := []Call{
+		{Method: Native, To: recipient, Amount: 1_000_000_000_000_000_000}, // 1 ETH in wei
+		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
+		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
+		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+	}
+
+	for i, c := range vectors {
 		tx, err := Build(Address{19: 1}, c)
 		if err != nil {
 			t.Fatal(err)
@@ -78,30 +102,45 @@ func TestVectors(t *testing.T) {
 }
 
 func TestExternalSignature(t *testing.T) {
-	const ownerHex = "0000000000000000000000000000000000000001" // replace with your 20 bytes
-	const signatureHex = ""                                     // paste R || S || recovery ID here
-	addr, err := hex.DecodeString(ownerHex)
-	if err != nil || len(addr) != 20 {
-		t.Fatal("invalid owner")
+	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
+	const publicKey = ""
+	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
+	const caseIndex = 0                                         // 0 native, 1 token transfer, 2 approve
+	const signatureHex = ""                                     // R || S || recovery ID
+	var sender Address
+	var err error
+	if publicKey != "" {
+		sender, err = shared.LoadOwner(publicKey)
+	} else {
+		sender, err = ParseAddress(ownerHex)
 	}
-	tx, err := Build(Address(addr), cases[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	tx, err := Build(sender, cases(t)[caseIndex])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("owner=%x unsigned=%s", sender, tx.JSON)
 	t.Logf("sign this digest once: %x", tx.Hash)
 	if signatureHex == "" {
 		t.Skip("placeholder signature")
 	}
 	sig, err := hex.DecodeString(signatureHex)
-	if err != nil || !tx.Verify(sig) {
-		t.Fatal("invalid signature")
+	if err != nil {
+		t.Fatal(err)
 	}
+	signed, err := tx.WithSignature(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("signed=%s\nbytes=%x", signed.JSON, signed.Bytes)
 }
 
 // Public test key and signed bytes from EIP-155.
 func TestEIP155(t *testing.T) {
 	key := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x46}, 32))
-	c := cases[0]
+	c := Call{Method: Native, Amount: 1_000_000_000_000_000_000}
 	c.To = Address(bytes.Repeat([]byte{0x35}, 20))
 	tx, err := build(Owner(key.PubKey()), c, 1)
 	if err != nil {
@@ -113,5 +152,27 @@ func TestEIP155(t *testing.T) {
 	}
 	if hex.EncodeToString(signed.Bytes) != "f86c098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a76400008025a028ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276a067cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83" {
 		t.Fatalf("unexpected bytes %x", signed.Bytes)
+	}
+}
+
+func TestContractAddress(t *testing.T) {
+	const raw = "1234567890abcdef1234567890abcdef12345678"
+	for _, text := range []string{raw, "0x" + raw} {
+		token, err := ParseAddress(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(tx.JSON, []byte(`"to":"`+raw+`"`)) {
+			t.Fatal(string(tx.JSON))
+		}
+	}
+	for _, bad := range []string{"0x1234", "41" + raw, "z" + raw[1:]} {
+		if _, err := ParseAddress(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
 	}
 }

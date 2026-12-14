@@ -1,4 +1,4 @@
-use chainlab::eth::{Address, Call, Method, Transaction, owner};
+use chainlab::eth::{Address, Call, Method, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
 fn address(last: u8) -> Address {
@@ -7,11 +7,15 @@ fn address(last: u8) -> Address {
     a
 }
 
+// Replace these placeholders with 0x + 40 hex digits. Amounts are in base units.
+const ERC20_CONTRACT: &str = "0x0000000000000000000000000000000000000003";
+const RECIPIENT_ADDRESS: &str = "0x0000000000000000000000000000000000000002";
+
 fn cases() -> [Call; 5] {
     let token_call = Call {
         method: Method::Transfer,
-        token: address(3),
-        to: address(2),
+        token: parse_address(ERC20_CONTRACT).expect("invalid ERC20_CONTRACT"),
+        to: parse_address(RECIPIENT_ADDRESS).expect("invalid RECIPIENT_ADDRESS"),
         amount: 50,
     };
     [
@@ -79,7 +83,33 @@ fn vectors() {
         "0fa1421549d4072f4e853afdd4bad3eb839a6791076aaea5538b1039d185bbb2",
         "1e915a7f46be38c37c996c9b2112bae164fc2de167d215445a8c47a5eb07f88a",
     ];
-    for (call, want) in cases().into_iter().zip(expected) {
+    let token_call = Call {
+        method: Method::Transfer,
+        token: address(3),
+        to: address(2),
+        amount: 50,
+    };
+    let fixed = [
+        Call {
+            method: Method::Native,
+            amount: 1_000_000_000_000_000_000,
+            ..token_call
+        }, // 1 ETH in wei
+        token_call,
+        Call {
+            method: Method::Approve,
+            ..token_call
+        },
+        Call {
+            method: Method::TransferFrom(address(4)),
+            ..token_call
+        },
+        Call {
+            method: Method::ApproveFrom(address(4)),
+            ..token_call
+        },
+    ];
+    for (call, want) in fixed.into_iter().zip(expected) {
         let tx = Transaction::build(address(1), call).unwrap();
         assert_eq!(hex::encode(tx.hash), want);
     }
@@ -88,13 +118,51 @@ fn vectors() {
 #[test]
 #[ignore = "replace the owner and signature placeholders"]
 fn external_signature() {
+    // Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
+    let public_key = "";
+    let case_index = 0; // 0 native, 1 token transfer, 2 approve
+    // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("ETH_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
-    let sender = hex::decode(owner_hex).unwrap().try_into().unwrap();
-    let tx = Transaction::build(sender, cases()[0]).unwrap();
+    let sender = if public_key.is_empty() {
+        parse_address(owner_hex).expect("invalid owner")
+    } else {
+        chainlab::shared::load_owner(public_key).expect("invalid signer public key")
+    };
+    let tx = Transaction::build(sender, cases()[case_index]).unwrap();
+    println!("owner={} unsigned={}", hex::encode(sender), tx.json);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {
         return;
     }
-    assert!(tx.verify(&hex::decode(signature_hex).unwrap()));
+    let signed = tx
+        .with_signature(&hex::decode(signature_hex).unwrap())
+        .expect("invalid signature");
+    println!(
+        "signed={}\nbytes={}",
+        signed.json,
+        hex::encode(signed.bytes)
+    );
+}
+
+#[test]
+fn contract_address() {
+    let raw = "1234567890abcdef1234567890abcdef12345678";
+    for text in [raw, &format!("0x{raw}")] {
+        let token = parse_address(text).unwrap();
+        let tx = Transaction::build(
+            address(1),
+            Call {
+                method: Method::Transfer,
+                token,
+                to: address(2),
+                amount: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(tx.json["to"], raw);
+    }
+    for bad in ["0x1234", &format!("41{raw}"), &format!("z{}", &raw[1..])] {
+        assert!(parse_address(bad).is_err());
+    }
 }
