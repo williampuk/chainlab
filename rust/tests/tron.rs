@@ -1,6 +1,22 @@
 use chainlab::tron::{Address, Call, Method, Transaction, owner};
 use secp256k1::{Secp256k1, rand};
 
+// Paste Shasta's full blockID here (64 hex digits, without 0x).
+// This saved block and timestamp are historical, so the example stays offline.
+// Keep both values fixed between printing a digest and testing its signature.
+const BLOCK_ID_HEX: &str = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565";
+const TIMESTAMP_MS: i64 = 1_797_221_454_000;
+const FEE_LIMIT_SUN: i64 = 100_000_000; // Only used for contract calls.
+
+fn fixture_transaction(sender: Address, call: Call) -> Transaction {
+    // Decode the explorer's hex text into the 32 bytes build_shasta expects.
+    let mut block_id = [0_u8; 32];
+    hex::decode_to_slice(BLOCK_ID_HEX, &mut block_id)
+        .expect("BLOCK_ID_HEX must contain exactly 64 hex digits without 0x");
+    Transaction::build_shasta(sender, call, block_id, TIMESTAMP_MS, FEE_LIMIT_SUN)
+        .expect("invalid Shasta transaction fixture")
+}
+
 fn address(last: u8) -> Address {
     let mut a = [0; 20];
     a[19] = last;
@@ -42,7 +58,7 @@ fn transactions() {
     let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
     let sender = owner(&public);
     for call in cases() {
-        let tx = Transaction::build(sender, call).unwrap();
+        let tx = fixture_transaction(sender, call);
         let signed = tx.sign(&key).unwrap();
         println!(
             "hash={}\n{}\nbytes={}",
@@ -53,15 +69,14 @@ fn transactions() {
         let mut sig = hex::decode(signed.json["signature"][0].as_str().unwrap()).unwrap();
         assert_eq!(signed.hash, tx.hash);
         assert!(tx.verify(&sig));
-        let changed = Transaction::build(
+        let changed = fixture_transaction(
             sender,
             Call {
                 amount: call.amount + 1,
                 ..call
             },
-        )
-        .unwrap();
-        let wrong = Transaction::build(address(9), call).unwrap();
+        );
+        let wrong = fixture_transaction(address(9), call);
         assert!(!changed.verify(&sig));
         assert!(!wrong.verify(&sig));
         assert!(!tx.verify(&sig[..64]));
@@ -72,6 +87,7 @@ fn transactions() {
 
 #[test]
 fn vectors() {
+    // Keep the original synthetic block here so editing BLOCK_ID_HEX leaves these hashes stable.
     let expected = [
         "43c0aa0e54d0b28b9fee2c7eb7c5e43828f26ebd10064336dbd2a1a680ba4af0",
         "b85ff13bdb034963166fbdac8b1580593782ad977903126038b96b7e1e34902d",
@@ -91,7 +107,7 @@ fn external_signature() {
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
     let sender = hex::decode(owner_hex).unwrap().try_into().unwrap();
-    let tx = Transaction::build(sender, cases()[0]).unwrap();
+    let tx = fixture_transaction(sender, cases()[0]);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {
         return;

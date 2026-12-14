@@ -8,6 +8,29 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
+// Paste the full Shasta blockID here. This historical example is expired.
+// Keep these inputs unchanged between printing a digest and verifying its signature.
+const (
+	blockIDHex  = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565"
+	timestampMS = 1_797_221_454_000 // Unix time in milliseconds
+	feeLimitSun = 100_000_000       // Only used for contract calls
+)
+
+func fixtureTransaction(t *testing.T, owner Address, call Call) *Transaction {
+	t.Helper()
+	// Each pair of hex digits represents one byte. BuildShasta extracts the
+	// block reference from the resulting 32 bytes.
+	id, err := hex.DecodeString(blockIDHex)
+	if err != nil || len(id) != 32 {
+		t.Fatal("blockIDHex must contain exactly 64 hex digits without 0x")
+	}
+	tx, err := BuildShasta(owner, call, [32]byte(id), timestampMS, feeLimitSun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
 var recipient = Address{19: 2}
 var cases = []Call{
 	{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
@@ -26,10 +49,7 @@ func TestTransactions(t *testing.T) {
 	owner := Owner(key.PubKey())
 	for _, c := range cases {
 		t.Run(string(c.Method), func(t *testing.T) {
-			tx, err := Build(owner, c)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := fixtureTransaction(t, owner, c)
 			signed, err := tx.Sign(key)
 			if err != nil {
 				t.Fatal(err)
@@ -45,8 +65,8 @@ func TestTransactions(t *testing.T) {
 			}
 			changed := c
 			changed.Amount++
-			other, _ := Build(owner, changed)
-			wrong, _ := Build(Address{19: 9}, c)
+			other := fixtureTransaction(t, owner, changed)
+			wrong := fixtureTransaction(t, Address{19: 9}, c)
 			if other.Verify(sig) || wrong.Verify(sig) || tx.Verify(sig[:64]) {
 				t.Fatal("accepted invalid signature")
 			}
@@ -59,6 +79,7 @@ func TestTransactions(t *testing.T) {
 }
 
 func TestVectors(t *testing.T) {
+	// Build keeps the original synthetic block so editing blockIDHex preserves these hashes.
 	want := []string{"43c0aa0e54d0b28b9fee2c7eb7c5e43828f26ebd10064336dbd2a1a680ba4af0",
 		"b85ff13bdb034963166fbdac8b1580593782ad977903126038b96b7e1e34902d",
 		"12b4f53dd33ff7d3ebfafdc40d0ed5f20b883171fedd0f3606005efa0f13cc2e",
@@ -83,10 +104,7 @@ func TestExternalSignature(t *testing.T) {
 	if err != nil || len(addr) != 20 {
 		t.Fatal("invalid owner")
 	}
-	tx, err := Build(Address(addr), cases[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	tx := fixtureTransaction(t, Address(addr), cases[0])
 	t.Logf("sign this digest once: %x", tx.Hash)
 	if signatureHex == "" {
 		t.Skip("placeholder signature")

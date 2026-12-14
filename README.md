@@ -44,6 +44,10 @@ The ordinary tests use saved inputs, even in the testnet examples. Run either te
 (cd rust && cargo test --locked -- --nocapture)
 ```
 
+In [go/tron/tron_test.go](go/tron/tron_test.go), set `blockIDHex` to the 64 hex digits of the Shasta block ID without `0x`, `timestampMS` to Unix milliseconds and `feeLimitSun` to the contract fee cap in sun. Run `(cd go && go test -count=1 -v -run TestTransactions ./tron)` to inspect the resulting JSON. Keep these values fixed when testing an external signature. The regression vectors use a separate fixed block.
+
+In [rust/tests/tron.rs](rust/tests/tron.rs), paste a full Shasta `blockID` into `BLOCK_ID_HEX` and set `TIMESTAMP_MS` in Unix milliseconds. Run `(cd rust && cargo test --test tron transactions -- --nocapture)` to inspect `ref_block_bytes` and `ref_block_hash` in the JSON. The external signature test shares these inputs. Keep them unchanged between signing and verification. The regression vectors use a separate fixed block.
+
 For TRON edit [Go cases](go/tron/tron_test.go) or [Rust cases](rust/tests/tron.rs). The first five rows also have matching regression hashes for a fixed example owner. Append new cases after those rows (adjust the Rust array length). Changing an existing example will require reviewing its expected hash.
 
 | Call | Meaning |
