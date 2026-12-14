@@ -1,5 +1,5 @@
+use chainlab::tron::{Address, Call, Method, Transaction, owner};
 use secp256k1::{Secp256k1, rand};
-use chainlab::{Address, Call, Method, Transaction, owner};
 
 fn address(last: u8) -> Address {
     let mut a = [0; 20];

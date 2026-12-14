@@ -1,4 +1,4 @@
-package chainlab
+package tron
 
 import (
 	"encoding/hex"

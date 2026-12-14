@@ -1,72 +1,40 @@
-// Package chainlab builds offline, single-owner TRON examples.
-package chainlab
+// Package tron builds offline, single-owner TRON examples.
+package tron
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 
+	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
-	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
-	"golang.org/x/crypto/sha3"
 	wire "google.golang.org/protobuf/encoding/protowire"
 )
 
-// Address holds the 20 ETH-style bytes. TRON adds 41 (hex) outside the ABI.
-type Address [20]byte
-
-func (a Address) tron() []byte { return append([]byte{0x41}, a[:]...) }
-func keccak(data []byte) []byte {
-	h := sha3.NewLegacyKeccak256()
-	h.Write(data)
-	return h.Sum(nil)
-}
-func Owner(pub *secp.PublicKey) Address {
-	// Drop the uncompressed point marker before hashing X || Y.
-	return Address(keccak(pub.SerializeUncompressed()[1:])[12:])
-}
-
-type Method string
+type Address = shared.Address
+type Method = shared.Method
+type Call = shared.Call
 
 const (
 	Native       Method = "TRX"
-	Transfer     Method = "transfer(address,uint256)"
-	Approve      Method = "approve(address,uint256)"
-	TransferFrom Method = "transferFrom(address,address,uint256)"
-	// Custom example only. Check your actual contract ABI.
-	ApproveFrom Method = "approveFrom(address,address,uint256)"
+	Transfer            = shared.Transfer
+	Approve             = shared.Approve
+	TransferFrom        = shared.TransferFrom
+	ApproveFrom         = shared.ApproveFrom
 )
 
-type Call struct {
-	Method          Method
-	Token, From, To Address // To means spender for approvals.
-	Amount          int64   // Positive base units, deliberately limited to int64.
-}
+func Owner(pub *secp.PublicKey) Address { return shared.Owner(pub) }
+
+func tron(a Address) []byte { return append([]byte{0x41}, a[:]...) }
 
 // Only the two protobuf field types used by these examples are needed.
 func blob(b []byte, n wire.Number, v []byte) []byte {
 	return wire.AppendBytes(wire.AppendTag(b, n, wire.BytesType), v)
 }
+
 func number(b []byte, n wire.Number, v int64) []byte {
 	return wire.AppendVarint(wire.AppendTag(b, n, wire.VarintType), uint64(v))
-}
-func (c Call) calldata() ([]byte, error) {
-	// First four Keccak bytes select the function. Each argument occupies
-	// a 32-byte word, left padded with zeros (including addresses).
-	data := keccak([]byte(c.Method))[:4]
-	address := func(a Address) { data = append(data, make([]byte, 12)...); data = append(data, a[:]...) }
-	switch c.Method {
-	case TransferFrom, ApproveFrom:
-		address(c.From)
-	case Transfer, Approve:
-	default:
-		return nil, errors.New("unknown method")
-	}
-	address(c.To)
-	data = append(data, make([]byte, 24)...)
-	return binary.BigEndian.AppendUint64(data, uint64(c.Amount)), nil
 }
 
 type object = map[string]any
@@ -85,20 +53,20 @@ func Build(owner Address, c Call) (*Transaction, error) {
 		return nil, errors.New("expected positive base units")
 	}
 	x := hex.EncodeToString
-	value := object{"owner_address": x(owner.tron())}
-	payload := blob(nil, 1, owner.tron())
+	value := object{"owner_address": x(tron(owner))}
+	payload := blob(nil, 1, tron(owner))
 	name, id := "TransferContract", int64(1)
 	if c.Method == Native {
-		value["to_address"], value["amount"] = x(c.To.tron()), c.Amount
-		payload = number(blob(payload, 2, c.To.tron()), 3, c.Amount)
+		value["to_address"], value["amount"] = x(tron(c.To)), c.Amount
+		payload = number(blob(payload, 2, tron(c.To)), 3, c.Amount)
 	} else {
 		name, id = "TriggerSmartContract", 31
-		data, err := c.calldata()
+		data, err := c.Calldata()
 		if err != nil {
 			return nil, err
 		}
-		value["contract_address"], value["data"] = x(c.Token.tron()), x(data)
-		payload = blob(blob(payload, 2, c.Token.tron()), 4, data)
+		value["contract_address"], value["data"] = x(tron(c.Token)), x(data)
+		payload = blob(blob(payload, 2, tron(c.Token)), 4, data)
 	}
 	// Transaction.Contract wraps the typed message in google.protobuf.Any.
 	url := "type.googleapis.com/protocol." + name
@@ -134,15 +102,7 @@ func (t Transaction) render(sig []byte) (*Transaction, error) {
 
 // Verify checks a detached R || S || recovery ID against the original build.
 func (t Transaction) Verify(sig []byte) bool {
-	if len(sig) != 65 || sig[64] > 1 || sha256.Sum256(t.raw) != t.Hash {
-		return false
-	}
-	// This library puts 27 + recovery ID first for uncompressed keys.
-	compact := append([]byte{27 + sig[64]}, sig[:64]...)
-	pub, _, err := ecdsa.RecoverCompact(compact, t.Hash[:])
-	// Recovery alone can yield a key even for the wrong digest. Bind it
-	// to the owner encoded in the transaction, not a caller-supplied key.
-	return err == nil && Owner(pub) == t.owner
+	return sha256.Sum256(t.raw) == t.Hash && shared.Verify(t.owner, t.Hash, sig)
 }
 
 func (t Transaction) WithSignature(sig []byte) (*Transaction, error) {
@@ -154,6 +114,5 @@ func (t Transaction) WithSignature(sig []byte) (*Transaction, error) {
 
 // Sign returns a signed copy. The signature is outside the hashed raw_data.
 func (t Transaction) Sign(key *secp.PrivateKey) (*Transaction, error) {
-	compact := ecdsa.SignCompact(key, t.Hash[:], false)
-	return t.WithSignature(append(compact[1:], compact[0]-27))
+	return t.WithSignature(shared.Sign(key, t.Hash))
 }
