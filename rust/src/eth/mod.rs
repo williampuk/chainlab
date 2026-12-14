@@ -5,6 +5,7 @@ use secp256k1::SecretKey;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 
+// RLP integers omit leading zeros. Zero becomes an empty byte string.
 fn minimal(bytes: &[u8]) -> &[u8] {
     &bytes[bytes.iter().take_while(|&&b| b == 0).count()..]
 }
@@ -24,6 +25,19 @@ fn prefix(base: u8, data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Refresh these values for the sender and call before signing on Sepolia.
+#[derive(Clone, Copy)]
+pub struct Params {
+    /// Next sender sequence number, including pending transactions.
+    pub nonce: u64,
+    /// Wei paid per unit of gas.
+    pub gas_price: u64,
+    /// Maximum gas units, based on an estimate for this exact call.
+    pub gas_limit: u64,
+}
+
+/// The signing hash stays fixed. After signing, bytes holds the wire transaction
+/// and json["txID"] identifies it on an explorer.
 #[derive(Clone)]
 pub struct Transaction {
     pub json: Value,
@@ -34,21 +48,54 @@ pub struct Transaction {
     fields: [Vec<u8>; 6],
 }
 impl Transaction {
+    /// Fixed Sepolia inputs for repeatable offline tests.
     pub fn build(owner: Address, call: Call) -> Result<Self, &'static str> {
         Self::on_chain(owner, call, 11155111)
     }
     fn on_chain(owner: Address, call: Call, chain: u64) -> Result<Self, &'static str> {
+        let gas_limit = if matches!(call.method, Method::Native) {
+            21_000
+        } else {
+            100_000
+        };
+        Self::encode(
+            owner,
+            call,
+            chain,
+            Params {
+                nonce: 9,
+                gas_price: 20_000_000_000,
+                gas_limit,
+            },
+        )
+    }
+
+    /// Bind the signature to Sepolia using the supplied network state.
+    pub fn build_sepolia(owner: Address, call: Call, params: Params) -> Result<Self, &'static str> {
+        Self::encode(owner, call, 11_155_111, params)
+    }
+
+    fn encode(
+        owner: Address,
+        call: Call,
+        chain: u64,
+        params: Params,
+    ) -> Result<Self, &'static str> {
+        if params.gas_price == 0 || params.gas_limit < 21_000 {
+            return Err("expected positive gas price and at least 21000 gas");
+        }
         if call.amount <= 0 {
             return Err("expected positive base units");
         }
-        let (to, value, gas, data) = match call.calldata() {
-            Some(data) => (call.token, 0, 100000, data),
-            None => (call.to, call.amount as u64, 21000, vec![]),
+        // A token call sends zero ETH to the contract. Its data names the recipient and amount.
+        let (to, value, data) = match call.calldata() {
+            Some(data) => (call.token, 0, data),
+            None => (call.to, call.amount as u64, vec![]),
         };
         let fields = [
-            integer(9),
-            integer(20_000_000_000),
-            integer(gas),
+            integer(params.nonce),
+            integer(params.gas_price),
+            integer(params.gas_limit),
             to.to_vec(),
             integer(value),
             data,
@@ -92,18 +139,22 @@ impl Transaction {
         }
         prefix(192, &payload)
     }
+    // EIP-155 signs the chain ID and two zeros in place of the signature fields.
     fn unsigned(&self) -> Vec<u8> {
         self.rlp(self.chain, &[], &[])
     }
+    /// Recover the signer from the signature and compare it with the original owner.
     pub fn verify(&self, sig: &[u8]) -> bool {
         Keccak256::digest(self.unsigned())[..] == self.hash
             && shared::verify(self.owner, self.hash, sig, true)
     }
+    /// Attach an external signature to a copy after checking it.
     pub fn with_signature(&self, sig: &[u8]) -> Result<Self, &'static str> {
         if !self.verify(sig) {
             return Err("invalid owner signature");
         }
         let mut signed = self.clone();
+        // v stores the network and the bit needed to recover the signer.
         let v = 35 + 2 * self.chain + u64::from(sig[64]);
         let r = minimal(&sig[..32]);
         let s = minimal(&sig[32..64]);
@@ -116,6 +167,7 @@ impl Transaction {
         signed.json["txID"] = json!(hex::encode(Keccak256::digest(&signed.bytes)));
         Ok(signed)
     }
+    /// Sign locally without sending anything to a node.
     pub fn sign(&self, key: &SecretKey) -> Result<Self, &'static str> {
         self.with_signature(&shared::sign(key, self.hash))
     }

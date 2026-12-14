@@ -3,7 +3,9 @@ use secp256k1::{
     ecdsa::{RecoverableSignature, RecoveryId},
 };
 use sha3::{Digest, Keccak256};
+/// Common 20-byte address without a network prefix.
 pub type Address = [u8; 20];
+/// Derive the signing account from its public key.
 pub fn owner(key: &PublicKey) -> Address {
     // Skip the uncompressed point marker, then take the last 20 hash bytes.
     Keccak256::digest(&key.serialize_uncompressed()[1..])[12..]
@@ -15,7 +17,9 @@ pub fn owner(key: &PublicKey) -> Address {
 pub enum Method {
     Native,
     Transfer,
+    /// Allow the spender to use tokens later. No tokens move yet.
     Approve,
+    /// Spend from the enclosed address using its existing allowance.
     TransferFrom(Address),
     // Custom contract example, outside the standard token interface.
     ApproveFrom(Address),
@@ -23,6 +27,7 @@ pub enum Method {
 #[derive(Clone, Copy)]
 pub struct Call {
     pub method: Method,
+    /// Contract address. Ignored for native ETH and TRX.
     pub token: Address,
     pub to: Address, // spender for approvals
     pub amount: i64, // positive base units
@@ -57,6 +62,7 @@ pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool)
     let Ok(signature) = RecoverableSignature::from_compact(&sig[..64], id) else {
         return false;
     };
+    // Ethereum allows only the smaller of the two equivalent S values.
     if low_s {
         let original = signature.to_standard();
         let mut normalized = original;
@@ -72,6 +78,7 @@ pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool)
         .is_ok_and(|key| owner(&key) == expected)
 }
 
+// The digest is already hashed. Both chains expect R and S followed by the recovery bit.
 pub(crate) fn sign(key: &SecretKey, hash: [u8; 32]) -> Vec<u8> {
     let (id, rs) = Secp256k1::signing_only()
         .sign_ecdsa_recoverable(Message::from_digest(hash), key)

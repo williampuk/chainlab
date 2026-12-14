@@ -4,9 +4,40 @@ A multi-chain playground for building and signing transactions, experimenting wi
 
 Go packages live under `example.com/chainlab/{eth,tron,shared}`. Rust exposes `chainlab::{eth, tron, shared}`. Existing TRON callers should import the `tron` module. Both chains reuse address derivation, token ABI encoding and recoverable secp256k1 signatures from `shared`.
 
+## Testnet experiments
+
+Use **TRON Shasta** (TRONSCAN Shasta) for TRX and TRC-20 experiments and **Ethereum Sepolia** for ETH and ERC-20 experiments in both languages.
+
+### Start here
+
+From the repository root, run the following with Go, Rust (Cargo), Python 3 and curl installed.
+
+```sh
+python3 check_testnets.py
+```
+
+This optional check reads public nodes and signs locally. **It never broadcasts.** You need no wallet or funds. The printed inputs change between runs. A match means Go and Rust produced identical signed bytes for each example. Nothing will appear on [Shasta TRONSCAN](https://shasta.tronscan.org/) or [Sepolia Etherscan](https://sepolia.etherscan.io/) until a transaction is submitted.
+
+Follow [the Go example](go/testnet/testnet_test.go) or [the Rust example](rust/tests/testnet.rs) from top to bottom.
+
+1. **Choose the sender.** The public key determines the owner's address. Both examples use the same publicly known test key so their signatures can be compared. Never fund that account. For your own experiments use a separate disposable testnet key and keep it out of source control.
+2. **Choose the action.** A native transfer sends ETH or TRX directly. A token transfer calls a contract, which updates its own balance records. The sample sends one smallest unit locally. For a token with six decimal places, 50 base units means 0.000050 tokens.
+3. **Build with current inputs.** See the table below. The check uses a public example account for the nonce and a simple transfer for the gas estimate. The token addresses and token fee caps are placeholders. No deployed token contract is exercised.
+4. **Sign and verify.** The builder serializes the fields into bytes and hashes them into a 32-byte digest. Signing authorizes that exact digest. Verification checks the signer locally. Changing an amount, fee or recipient requires building and signing again.
+5. **Read the result.** The script compares SHA-256 fingerprints of the signed bytes. These comparison values are separate from the transaction IDs used by explorers. For the transaction ID, look at the signed JSON field `txID`.
+
+| Network | Go / Rust entry points | Inputs to refresh for your account |
+| --- | --- | --- |
+| Sepolia | `eth.BuildSepolia` / `eth::Transaction::build_sepolia` | Confirm chain ID 11155111. Get the sender's pending nonce with `eth_getTransactionCount`, price per gas unit in wei with `eth_gasPrice`, and a gas estimate with `eth_estimateGas` for the actual sender, destination, value and data. |
+| Shasta | `tron.BuildShasta` / `tron::Transaction::build_shasta` | Get `blockID` from [Shasta getnowblock](https://api.shasta.trongrid.io/wallet/getnowblock), decode its 64 hex digits into 32 bytes, and pass current Unix time in milliseconds. Use zero for the native transfer fee-limit argument or a positive contract fee cap in sun for tokens. |
+
+Sepolia's nonce is the sender's transaction sequence number. Two transactions using the same nonce compete for the same slot. The Shasta builder derives a reference from the supplied block and sets expiration one minute after the supplied time. It cannot tell which network supplied that block. Always fetch it from Shasta and rebuild if it expires.
+
+For a real testnet submission, check balances, contract address, token decimals and allowances first. Local signature verification cannot establish that a node will accept the transaction or a contract will succeed. See the [Ethereum RPC reference](https://ethereum.org/developers/docs/apis/json-rpc/) and [TRON transaction guide](https://developers.tron.network/docs/transaction).
+
 ## Offline signing
 
-Run either test suite from the repository root. Each prints the signing digest, signed JSON and full signed transaction in hex. A fresh secp256k1 key is generated in memory on every run.
+The ordinary tests use saved inputs, even in the testnet examples. Run either test suite from the repository root. Each prints the signing digest, signed JSON and full signed transaction in hex. A fresh secp256k1 key is generated in memory on every run.
 
 ```sh
 (cd go && go test -count=1 -v ./...)
@@ -52,6 +83,6 @@ Replace the placeholder owner in the external signature test with your signer's 
 
 Sign the digest and rerun with the signature supplied. In Go fill in signatureHex. In Rust export ETH_SIGNATURE or TRON_SIGNATURE for the corresponding test. Use hex without 0x, containing 32-byte big-endian R, 32-byte big-endian S and one recovery byte (00 or 01). For DER output, decode and pad the scalars first. If the signer omits the recovery byte, try both values and keep the one that verifies for the expected owner. Empty placeholders only print the digest.
 
-The TRON fixtures use invented addresses, a synthetic block reference and expired timestamps. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
+The offline TRON fixtures use invented addresses, a synthetic block reference and expired timestamps. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
 
 See the [TRON transaction guide](https://developers.tron.network/docs/transaction), [protobuf schema](https://github.com/tronprotocol/protocol/blob/master/core/Tron.proto) and [TRC-20 interface](https://developers.tron.network/docs/trc20-protocol-interface).
