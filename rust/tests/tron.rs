@@ -144,6 +144,35 @@ fn vectors() {
     }
 }
 
+// Fixed fingerprints of the original signed envelopes, independent of Shasta inputs.
+#[test]
+fn signed_vectors() {
+    use sha2::{Digest, Sha256};
+
+    let key = secp256k1::SecretKey::from_byte_array([0x46; 32]).unwrap();
+    let sender = owner(&key.public_key(&Secp256k1::new()));
+    for (method, expected) in [
+        (
+            Method::Native,
+            "813c64632183bda5babdb883d346c8a52cbd2314f0d46490ea7032ed1b77d2e8",
+        ),
+        (
+            Method::Transfer,
+            "7cd8f3a3823e9b22dd40011b88c04448c3b2be7d0762593754b479892fb82b16",
+        ),
+    ] {
+        let call = Call {
+            method,
+            token: address(3),
+            to: address(2),
+            amount: 50,
+        };
+        let tx = Transaction::build(sender, call).unwrap();
+        let signed = tx.sign(&key).unwrap();
+        assert_eq!(hex::encode(Sha256::digest(signed.bytes)), expected);
+    }
+}
+
 #[test]
 #[ignore = "replace the owner and signature placeholders"]
 fn external_signature() {
@@ -153,10 +182,9 @@ fn external_signature() {
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
-    let sender = if public_key.is_empty() {
-        parse_address(owner_hex).expect("invalid owner")
-    } else {
-        chainlab::shared::load_owner(public_key).expect("invalid signer public key")
+    let sender = match public_key {
+        "" => parse_address(owner_hex).expect("invalid owner"),
+        key => chainlab::shared::load_owner(key).expect("invalid signer public key"),
     };
     let tx = fixture_transaction(sender, cases()[case_index]);
     println!("TIMESTAMP_MS={}", tx.json["raw_data"]["timestamp"]);

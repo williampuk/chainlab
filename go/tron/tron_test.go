@@ -2,6 +2,7 @@ package tron
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"testing"
@@ -127,6 +128,30 @@ func TestVectors(t *testing.T) {
 		}
 		if hex.EncodeToString(tx.Hash[:]) != want[i] {
 			t.Errorf("%s: unexpected hash %x", c.Method, tx.Hash)
+		}
+	}
+}
+
+// Fixed fingerprints of the original signed envelopes, independent of Shasta inputs.
+func TestSignedVectors(t *testing.T) {
+	key := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x46}, 32))
+	defer key.Zero()
+	for method, want := range map[Method]string{
+		Native:   "813c64632183bda5babdb883d346c8a52cbd2314f0d46490ea7032ed1b77d2e8",
+		Transfer: "7cd8f3a3823e9b22dd40011b88c04448c3b2be7d0762593754b479892fb82b16",
+	} {
+		call := Call{Method: method, Token: Address{19: 3}, To: Address{19: 2}, Amount: 50}
+		tx, err := Build(Owner(key.PubKey()), call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := tx.Sign(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(signed.Bytes)
+		if hex.EncodeToString(sum[:]) != want {
+			t.Errorf("%s: unexpected signed fingerprint %x", method, sum)
 		}
 	}
 }

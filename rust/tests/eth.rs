@@ -111,6 +111,7 @@ fn vectors() {
     ];
     for (call, want) in fixed.into_iter().zip(expected) {
         let tx = Transaction::build(address(1), call).unwrap();
+        assert_eq!(alloy_primitives::keccak256(&tx.bytes).0, tx.hash);
         assert_eq!(hex::encode(tx.hash), want);
     }
 }
@@ -124,10 +125,9 @@ fn external_signature() {
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("ETH_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
-    let sender = if public_key.is_empty() {
-        parse_address(owner_hex).expect("invalid owner")
-    } else {
-        chainlab::shared::load_owner(public_key).expect("invalid signer public key")
+    let sender = match public_key {
+        "" => parse_address(owner_hex).expect("invalid owner"),
+        key => chainlab::shared::load_owner(key).expect("invalid signer public key"),
     };
     let tx = Transaction::build(sender, cases()[case_index]).unwrap();
     println!("owner={} unsigned={}", hex::encode(sender), tx.json);

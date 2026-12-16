@@ -1,3 +1,5 @@
+use alloy_primitives::U256;
+use alloy_sol_types::{SolCall, sol};
 use secp256k1::{
     Message, PublicKey, Secp256k1, SecretKey,
     ecdsa::{RecoverableSignature, RecoveryId},
@@ -81,24 +83,39 @@ pub struct Call {
     pub amount: i64, // positive base units
 }
 
+sol! {
+    function transfer(address to, uint256 amount);
+    function approve(address spender, uint256 amount);
+    function transferFrom(address from, address to, uint256 amount);
+    function approveFrom(address from, address spender, uint256 amount);
+}
+
 impl Call {
     pub(crate) fn calldata(self) -> Option<Vec<u8>> {
-        let (name, from) = match self.method {
+        let to = self.to.into();
+        // Both transaction builders check for positive base units first.
+        let amount = U256::from(self.amount as u64);
+        Some(match self.method {
             Method::Native => return None,
-            Method::Transfer => ("transfer(address,uint256)", None),
-            Method::Approve => ("approve(address,uint256)", None),
-            Method::TransferFrom(a) => ("transferFrom(address,address,uint256)", Some(a)),
-            Method::ApproveFrom(a) => ("approveFrom(address,address,uint256)", Some(a)),
-        };
-        // Like Ethereum, use four Keccak selector bytes followed by left-padded words.
-        let mut data = Keccak256::digest(name)[..4].to_vec();
-        for address in from.into_iter().chain([self.to]) {
-            data.extend([0; 12]);
-            data.extend(address);
-        }
-        data.extend([0; 24]);
-        data.extend(self.amount.to_be_bytes());
-        Some(data)
+            Method::Transfer => transferCall { to, amount }.abi_encode(),
+            Method::Approve => approveCall {
+                spender: to,
+                amount,
+            }
+            .abi_encode(),
+            Method::TransferFrom(from) => transferFromCall {
+                from: from.into(),
+                to,
+                amount,
+            }
+            .abi_encode(),
+            Method::ApproveFrom(from) => approveFromCall {
+                from: from.into(),
+                spender: to,
+                amount,
+            }
+            .abi_encode(),
+        })
     }
 }
 

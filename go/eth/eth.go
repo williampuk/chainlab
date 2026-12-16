@@ -2,14 +2,15 @@
 package eth
 
 import (
-	"bytes"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math/big"
 
 	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 type Address = shared.Address
@@ -27,29 +28,6 @@ const (
 // Owner derives the signing account from a public key.
 func Owner(pub *secp.PublicKey) Address { return shared.Owner(pub) }
 
-// All strings and list payloads in these fixtures are shorter than 256 bytes.
-func prefix(base byte, b []byte) []byte {
-	if len(b) <= 55 {
-		return append([]byte{base + byte(len(b))}, b...)
-	}
-	return append([]byte{base + 56, byte(len(b))}, b...)
-}
-
-func rlp(fields ...[]byte) []byte {
-	var payload []byte
-	for _, f := range fields {
-		if len(f) == 1 && f[0] < 128 {
-			payload = append(payload, f[0])
-		} else {
-			payload = append(payload, prefix(128, f)...)
-		}
-	}
-	return prefix(192, payload)
-}
-
-// RLP integers omit leading zeros. Zero itself becomes an empty byte string.
-func integer(v uint64) []byte { return bytes.TrimLeft(binary.BigEndian.AppendUint64(nil, v), "\x00") }
-
 // Transaction holds an inspection view, encoded bytes and the digest to sign.
 // After signing, Bytes contains the wire transaction. Hash remains the signing digest.
 type Transaction struct {
@@ -57,8 +35,8 @@ type Transaction struct {
 	Bytes  []byte
 	Hash   [32]byte // Signing digest, unchanged by Sign.
 	owner  Address
-	chain  uint64
-	fields [][]byte
+	tx     *types.Transaction
+	signer types.EIP155Signer
 }
 
 // Build uses fixed Sepolia parameters for reproducible offline examples.
@@ -102,30 +80,46 @@ func encode(owner Address, c Call, chain uint64, p Params) (*Transaction, error)
 		// The contract receives the call. The recipient and token amount live inside data.
 		to, value = c.Token, 0
 	}
-	fields := [][]byte{integer(p.Nonce), integer(p.GasPrice), integer(p.GasLimit), to[:], integer(value), data}
-	t := Transaction{owner: owner, chain: chain, fields: fields}
-	t.Hash = [32]byte(shared.Keccak(t.unsigned()))
+	dest := common.Address(to)
+	legacy := &types.LegacyTx{
+		Nonce: p.Nonce, GasPrice: new(big.Int).SetUint64(p.GasPrice), Gas: p.GasLimit,
+		To: &dest, Value: new(big.Int).SetUint64(value), Data: data,
+	}
+	signer := types.NewEIP155Signer(new(big.Int).SetUint64(chain))
+	tx := types.NewTx(legacy)
+	// Geth exposes the signing hash directly. To also show the EIP-155
+	// preimage, marshal a separate copy with (chain ID, 0, 0) in V, R, S.
+	legacy.V = signer.ChainID()
+	payload, err := types.NewTx(legacy).MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	t := Transaction{owner: owner, tx: tx, signer: signer, Hash: signer.Hash(tx), Bytes: payload}
 	return t.render(nil)
 }
 
-// EIP-155 signs the chain ID and two zeros in place of the signature fields.
-func (t Transaction) unsigned() []byte { return rlp(append(t.fields, integer(t.chain), nil, nil)...) }
-
 func (t Transaction) render(sig []byte) (*Transaction, error) {
 	x := hex.EncodeToString
-	view := map[string]any{"chainId": t.chain, "from": x(t.owner[:]), "signingHash": x(t.Hash[:])}
-	for i, name := range []string{"nonce", "gasPrice", "gas", "to", "value", "data"} {
-		view[name] = x(t.fields[i])
+	tx := t.tx
+	view := map[string]any{
+		"chainId": t.signer.ChainID(), "from": x(t.owner[:]), "signingHash": x(t.Hash[:]),
+		"nonce": x(new(big.Int).SetUint64(tx.Nonce()).Bytes()), "gasPrice": x(tx.GasPrice().Bytes()),
+		"gas": x(new(big.Int).SetUint64(tx.Gas()).Bytes()), "to": x(tx.To().Bytes()),
+		"value": x(tx.Value().Bytes()), "data": x(tx.Data()),
 	}
-	t.Bytes = t.unsigned()
 	if sig != nil {
-		// v stores both the network and the bit needed to recover the signer.
-		v := 35 + 2*t.chain + uint64(sig[64])
-		r, s := bytes.TrimLeft(sig[:32], "\x00"), bytes.TrimLeft(sig[32:64], "\x00")
-		t.Bytes = rlp(append(t.fields, integer(v), r, s)...)
-		view["v"], view["r"], view["s"] = v, x(r), x(s)
+		signed, err := tx.WithSignature(t.signer, sig)
+		if err != nil {
+			return nil, err
+		}
+		t.Bytes, err = signed.MarshalBinary()
+		if err != nil {
+			return nil, err
+		}
+		v, r, s := signed.RawSignatureValues()
+		view["v"], view["r"], view["s"] = v, x(r.Bytes()), x(s.Bytes())
 		view["signature"] = x(sig)
-		view["txID"] = x(shared.Keccak(t.Bytes))
+		view["txID"] = x(signed.Hash().Bytes())
 	}
 	var err error
 	t.JSON, err = json.Marshal(view)
@@ -138,7 +132,7 @@ func (t Transaction) Verify(sig []byte) bool {
 	if len(sig) != 65 || s.SetByteSlice(sig[32:64]) || s.IsOverHalfOrder() {
 		return false
 	}
-	return [32]byte(shared.Keccak(t.unsigned())) == t.Hash && shared.Verify(t.owner, t.Hash, sig)
+	return t.signer.Hash(t.tx) == t.Hash && shared.Verify(t.owner, t.Hash, sig)
 }
 
 // WithSignature verifies an external signature before attaching it to a copy.

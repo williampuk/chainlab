@@ -2,13 +2,16 @@
 mod address;
 pub use crate::shared::{Address, Call, Method, owner};
 pub use address::parse_address;
-use prost::encoding::{bytes, int64};
+use anychain_tron::{
+    TronTransactionParameters, protocol::Tron::Transaction as TronTransaction, trx,
+};
+use protobuf::{EnumFull, Message};
 use secp256k1::SecretKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 // Protobuf uses a TRON prefix. Token arguments stay 20 bytes.
-fn tron(a: Address) -> Vec<u8> {
-    [&[0x41][..], &a].concat()
+fn tron(a: Address) -> String {
+    format!("41{}", hex::encode(a))
 }
 /// The hash is the TRON transaction ID before and after signing.
 #[derive(Clone)]
@@ -16,7 +19,7 @@ pub struct Transaction {
     pub json: Value,
     pub bytes: Vec<u8>,
     pub hash: [u8; 32],
-    raw: Vec<u8>,
+    tx: TronTransaction,
     owner: Address,
     unsigned_json: Value,
 }
@@ -30,7 +33,7 @@ impl Transaction {
             &[0x12, 0x34],
             &[1, 2, 3, 4, 5, 6, 7, 8],
             1_700_000_000_000,
-            1_700_000_060_000,
+            60_000,
             100_000_000,
         )
     }
@@ -56,8 +59,7 @@ impl Transaction {
         lifetime_ms: i64,
         fee: i64,
     ) -> Result<Self, &'static str> {
-        let expiration = now
-            .checked_add(lifetime_ms)
+        now.checked_add(lifetime_ms)
             .filter(|&end| end > now)
             .ok_or("expected a positive lifetime that fits in Unix milliseconds")?;
         if block_id == [0; 32] || now <= 0 || (!matches!(call.method, Method::Native) && fee <= 0) {
@@ -73,7 +75,7 @@ impl Transaction {
             &block_id[6..8],
             &block_id[8..16],
             now,
-            expiration,
+            lifetime_ms,
             fee,
         )
     }
@@ -84,83 +86,80 @@ impl Transaction {
         reference: &[u8],
         block: &[u8],
         now: i64,
-        expiration: i64,
+        lifetime_ms: i64,
         fee: i64,
     ) -> Result<Self, &'static str> {
         if call.amount <= 0 {
             return Err("expected positive base units");
         }
         let sender = tron(owner);
-        let mut payload = Vec::new();
-        bytes::encode(1, &sender, &mut payload);
-        let (name, id, value) = if let Some(data) = call.calldata() {
-            // The token recipient lives inside data. The outer address is the contract.
+        let (contract, value) = if let Some(data) = call.calldata() {
             let token = tron(call.token);
-            bytes::encode(2, &token, &mut payload);
-            bytes::encode(4, &data, &mut payload);
-            (
-                "TriggerSmartContract",
-                31,
-                json!({"owner_address":hex::encode(sender),"contract_address":hex::encode(token),"data":hex::encode(data)}),
-            )
+            let value = json!({"owner_address":sender, "contract_address":token, "data":hex::encode(&data)});
+            (trx::build_trigger_contract(&sender, &token, data), value)
         } else {
             let to = tron(call.to);
-            bytes::encode(2, &to, &mut payload);
-            int64::encode(3, &call.amount, &mut payload);
+            let value = json!({"owner_address":sender, "to_address":to, "amount":call.amount});
             (
-                "TransferContract",
-                1,
-                json!({"owner_address":hex::encode(sender),"to_address":hex::encode(to),"amount":call.amount}),
+                trx::build_transfer_contract(&sender, &to, &call.amount.to_string()),
+                value,
             )
         };
-        // Wrap the typed payload in google.protobuf.Any and Transaction.Contract.
-        let url = format!("type.googleapis.com/protocol.{name}");
-        let mut param = Vec::new();
-        bytes::encode(1, &url.as_bytes().to_vec(), &mut param);
-        bytes::encode(2, &payload, &mut param);
-        let mut contract = Vec::new();
-        int64::encode(1, &id, &mut contract);
-        bytes::encode(2, &param, &mut contract);
-
-        // Rebuild and sign again if time runs out.
-        let reference = reference.to_vec();
-        let block = block.to_vec();
+        let params = TronTransactionParameters {
+            contract: contract.map_err(|_| "invalid TRON contract")?,
+            ref_block_bytes: reference.to_vec(),
+            ref_block_hash: block.to_vec(),
+            timestamp: now,
+            // Anychain accepts a duration in milliseconds.
+            expiration: lifetime_ms,
+            fee_limit: if matches!(call.method, Method::Native) {
+                0
+            } else {
+                fee
+            },
+            ..Default::default()
+        };
+        let raw = params
+            .to_transaction_raw()
+            .map_err(|_| "invalid TRON transaction")?;
+        let contract = &params.contract;
+        let kind = contract.type_.enum_value_or_default().descriptor();
         let mut desc = json!({
-            "timestamp": now,
-            "expiration": expiration,
-            "ref_block_bytes": hex::encode(&reference),
-            "ref_block_hash": hex::encode(&block),
-            "contract": [{"type":name,"parameter":{"type_url":url,"value":value}}]
+            "timestamp": raw.timestamp, "expiration": raw.expiration,
+            "ref_block_bytes": hex::encode(&raw.ref_block_bytes),
+            "ref_block_hash": hex::encode(&raw.ref_block_hash),
+            "contract": [{"type":kind.name(),"parameter":{"type_url":contract.parameter.type_url,"value":value}}]
         });
-        // Field numbers follow protocol.Transaction.raw in wire order.
-        let mut raw = Vec::new();
-        bytes::encode(1, &reference, &mut raw);
-        bytes::encode(4, &block, &mut raw);
-        int64::encode(8, &expiration, &mut raw);
-        bytes::encode(11, &contract, &mut raw);
-        int64::encode(14, &now, &mut raw);
-        if id == 31 {
-            int64::encode(18, &fee, &mut raw);
-            desc["fee_limit"] = json!(fee)
+        if raw.fee_limit != 0 {
+            desc["fee_limit"] = json!(raw.fee_limit);
         }
-        // Only raw_data is hashed. The outer message also carries signatures.
-        let hash: [u8; 32] = Sha256::digest(&raw).into();
-        let mut bytes = Vec::new();
-        bytes::encode(1, &raw, &mut bytes);
-        let json = json!({"visible":false,"txID":hex::encode(hash),"raw_data_hex":hex::encode(&raw),"raw_data":desc});
+        let encoded = raw
+            .write_to_bytes()
+            .map_err(|_| "cannot encode TRON raw data")?;
+        let hash: [u8; 32] = Sha256::digest(&encoded).into();
+        let json = json!({"visible":false,"txID":hex::encode(hash),"raw_data_hex":hex::encode(encoded),"raw_data":desc});
+        let tx = TronTransaction {
+            raw_data: Some(raw).into(),
+            ..Default::default()
+        };
         Ok(Self {
             unsigned_json: json.clone(),
             json,
-            bytes,
+            bytes: tx
+                .write_to_bytes()
+                .map_err(|_| "cannot encode TRON transaction")?,
             hash,
             owner,
-            raw,
+            tx,
         })
     }
 
     /// Recover the signer from the signature and compare it with the original owner.
     pub fn verify(&self, sig: &[u8]) -> bool {
-        Sha256::digest(&self.raw)[..] == self.hash
+        self.tx
+            .raw_data
+            .write_to_bytes()
+            .is_ok_and(|raw| Sha256::digest(raw)[..] == self.hash)
             && crate::shared::verify(self.owner, self.hash, sig, false)
     }
     /// Attach an external signature to a copy after checking it.
@@ -169,9 +168,11 @@ impl Transaction {
             return Err("invalid owner signature");
         }
         let mut signed = self.clone();
-        signed.bytes.clear();
-        bytes::encode(1, &self.raw, &mut signed.bytes);
-        bytes::encode(2, &sig.to_vec(), &mut signed.bytes);
+        signed.tx.signature = vec![sig.to_vec()];
+        signed.bytes = signed
+            .tx
+            .write_to_bytes()
+            .map_err(|_| "cannot encode signed TRON transaction")?;
         // Rebuild from the original view so edits to public JSON cannot contradict the bytes.
         signed.json = self.unsigned_json.clone();
         signed.json["signature"] = json!([hex::encode(sig)]);

@@ -4,6 +4,17 @@ A multi-chain playground for building and signing transactions, experimenting wi
 
 Go packages live under `example.com/chainlab/{eth,tron,shared}`. Rust exposes `chainlab::{eth, tron, shared}`. Existing TRON callers should import the `tron` module. Both chains reuse address derivation, token ABI encoding and recoverable secp256k1 signatures from `shared`.
 
+## Transaction libraries
+
+Use Go 1.25+ and Rust 1.94.1+ with Cargo. Once dependencies are cached, the transaction tests run offline.
+
+| Network | Go | Rust |
+| --- | --- | --- |
+| Ethereum | [go-ethereum](https://github.com/ethereum/go-ethereum) legacy transactions and EIP-155 signer | [Alloy](https://github.com/alloy-rs/alloy) `TxLegacy` and `SignableTransaction` |
+| TRON | [GoTRON SDK](https://github.com/fbsobreira/gotron-sdk) generated contract and transaction types with Go protobuf | [Anychain TRON](https://crates.io/crates/anychain-tron) contract builders, transaction parameters and generated protobuf types |
+
+GoTRON's high-level transfer builder calls a node. We populate its generated types locally so the supplied block reference and clock determine the signing digest. Both chains use go-ethereum's ABI package in Go and Alloy's Solidity bindings in Rust for token calls. The JSON views keep the hex fields used by the signing examples.
+
 ## Testnet experiments
 
 Use **TRON Shasta** (TRONSCAN Shasta) for TRX and TRC-20 experiments and **Ethereum Sepolia** for ETH and ERC-20 experiments in both languages.

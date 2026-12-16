@@ -95,6 +95,9 @@ func TestVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if [32]byte(shared.Keccak(tx.Bytes)) != tx.Hash {
+			t.Errorf("%s: unsigned bytes do not match signing digest", c.Method)
+		}
 		if hex.EncodeToString(tx.Hash[:]) != want[i] {
 			t.Errorf("%s: unexpected hash %x", c.Method, tx.Hash)
 		}

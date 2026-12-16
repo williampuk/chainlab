@@ -2,11 +2,16 @@
 package shared
 
 import (
-	"encoding/binary"
+	"bytes"
+	"encoding/json"
 	"errors"
+	"math/big"
+	"strings"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -43,25 +48,42 @@ type Call struct {
 	Amount          int64   // Positive base units, deliberately limited to int64.
 }
 
-// Calldata encodes a token call according to the contract interface (ABI).
+// Use the method signatures above as the single source of the token ABI.
+var tokenABI = func() abi.ABI {
+	var functions []abi.SelectorMarshaling
+	for _, method := range []Method{Transfer, Approve, TransferFrom, ApproveFrom} {
+		f, err := abi.ParseSelector(string(method))
+		if err != nil {
+			panic(err)
+		}
+		functions = append(functions, f)
+	}
+	data, err := json.Marshal(functions)
+	if err != nil {
+		panic(err)
+	}
+	contract, err := abi.JSON(bytes.NewReader(data))
+	if err != nil {
+		panic(err)
+	}
+	return contract
+}()
+
+// Calldata encodes a token call for Ethereum or TRON.
 func (c Call) Calldata() ([]byte, error) {
 	if c.Amount <= 0 {
 		return nil, errors.New("expected positive base units")
 	}
-	// First four Keccak bytes select the function. Each argument occupies
-	// a 32-byte word, left padded with zeros (including addresses).
-	data := Keccak([]byte(c.Method))[:4]
-	address := func(a Address) { data = append(data, make([]byte, 12)...); data = append(data, a[:]...) }
+	name, _, _ := strings.Cut(string(c.Method), "(")
+	to, amount := common.Address(c.To), big.NewInt(c.Amount)
 	switch c.Method {
 	case TransferFrom, ApproveFrom:
-		address(c.From)
+		return tokenABI.Pack(name, common.Address(c.From), to, amount)
 	case Transfer, Approve:
+		return tokenABI.Pack(name, to, amount)
 	default:
 		return nil, errors.New("unknown method")
 	}
-	address(c.To)
-	data = append(data, make([]byte, 24)...)
-	return binary.BigEndian.AppendUint64(data, uint64(c.Amount)), nil
 }
 
 func Verify(owner Address, hash [32]byte, sig []byte) bool {

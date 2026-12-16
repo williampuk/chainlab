@@ -1,9 +1,10 @@
 //! Offline legacy Ethereum transactions with EIP-155 replay protection.
 use crate::shared;
 pub use crate::shared::{Address, Call, Method, owner};
+use alloy_consensus::{SignableTransaction, TxLegacy};
+use alloy_primitives::{Signature, TxKind, U256, to_eip155_v};
 use secp256k1::SecretKey;
 use serde_json::{Value, json};
-use sha3::{Digest, Keccak256};
 
 /// Accept 20-byte hex with an optional 0x prefix. Case is ignored.
 pub fn parse_address(text: &str) -> Result<Address, &'static str> {
@@ -11,26 +12,6 @@ pub fn parse_address(text: &str) -> Result<Address, &'static str> {
     hex::decode_to_slice(text.strip_prefix("0x").unwrap_or(text), &mut addr)
         .map_err(|_| "expected 40 Ethereum hex digits with optional 0x")?;
     Ok(addr)
-}
-
-// RLP integers omit leading zeros. Zero becomes an empty byte string.
-fn minimal(bytes: &[u8]) -> &[u8] {
-    &bytes[bytes.iter().take_while(|&&b| b == 0).count()..]
-}
-fn integer(n: u64) -> Vec<u8> {
-    minimal(&n.to_be_bytes()).to_vec()
-}
-
-// These fixtures only need a single length byte for long RLP payloads.
-fn prefix(base: u8, data: &[u8]) -> Vec<u8> {
-    let len = u8::try_from(data.len()).unwrap();
-    let mut out = if len <= 55 {
-        vec![base + len]
-    } else {
-        vec![base + 56, len]
-    };
-    out.extend(data);
-    out
 }
 
 /// Refresh these values for the sender and call before signing on Sepolia.
@@ -52,8 +33,7 @@ pub struct Transaction {
     pub bytes: Vec<u8>,
     pub hash: [u8; 32],
     owner: Address,
-    chain: u64,
-    fields: [Vec<u8>; 6],
+    tx: TxLegacy,
 }
 impl Transaction {
     /// Fixed Sepolia inputs for repeatable offline tests.
@@ -100,79 +80,62 @@ impl Transaction {
             Some(data) => (call.token, 0, data),
             None => (call.to, call.amount as u64, vec![]),
         };
-        let fields = [
-            integer(params.nonce),
-            integer(params.gas_price),
-            integer(params.gas_limit),
-            to.to_vec(),
-            integer(value),
-            data,
-        ];
-        let mut tx = Self {
-            owner,
-            chain,
-            fields,
-            json: Value::Null,
-            bytes: vec![],
-            hash: [0; 32],
+        let tx = TxLegacy {
+            chain_id: Some(chain),
+            nonce: params.nonce,
+            gas_price: params.gas_price.into(),
+            gas_limit: params.gas_limit,
+            to: TxKind::Call(to.into()),
+            value: U256::from(value),
+            input: data.into(),
         };
-        tx.bytes = tx.unsigned();
-        tx.hash = Keccak256::digest(&tx.bytes).into();
-        tx.json = tx.description();
-        Ok(tx)
+        let mut result = Self {
+            owner,
+            bytes: tx.encoded_for_signing(),
+            hash: tx.signature_hash().into(),
+            tx,
+            json: Value::Null,
+        };
+        result.json = result.description();
+        Ok(result)
     }
+
     fn description(&self) -> Value {
-        let mut view = json!({"chainId":self.chain,"from":hex::encode(self.owner),"signingHash":hex::encode(self.hash)});
-        for (name, f) in ["nonce", "gasPrice", "gas", "to", "value", "data"]
-            .into_iter()
-            .zip(&self.fields)
-        {
-            view[name] = json!(hex::encode(f));
-        }
-        view
+        let tx = &self.tx;
+        json!({
+            "chainId": tx.chain_id, "from": hex::encode(self.owner), "signingHash": hex::encode(self.hash),
+            "nonce": hex::encode(U256::from(tx.nonce).to_be_bytes_trimmed_vec()),
+            "gasPrice": hex::encode(U256::from(tx.gas_price).to_be_bytes_trimmed_vec()),
+            "gas": hex::encode(U256::from(tx.gas_limit).to_be_bytes_trimmed_vec()),
+            "to": hex::encode(tx.to.to().expect("transfer destination")),
+            "value": hex::encode(tx.value.to_be_bytes_trimmed_vec()),
+            "data": hex::encode(&tx.input),
+        })
     }
-    fn rlp(&self, v: u64, r: &[u8], s: &[u8]) -> Vec<u8> {
-        let mut payload = vec![];
-        for f in self
-            .fields
-            .iter()
-            .map(Vec::as_slice)
-            .chain([integer(v).as_slice(), r, s])
-        {
-            if f.len() == 1 && f[0] < 128 {
-                payload.push(f[0])
-            } else {
-                payload.extend(prefix(128, f))
-            }
-        }
-        prefix(192, &payload)
-    }
-    // EIP-155 signs the chain ID and two zeros in place of the signature fields.
-    fn unsigned(&self) -> Vec<u8> {
-        self.rlp(self.chain, &[], &[])
-    }
+
     /// Recover the signer from the signature and compare it with the original owner.
     pub fn verify(&self, sig: &[u8]) -> bool {
-        Keccak256::digest(self.unsigned())[..] == self.hash
-            && shared::verify(self.owner, self.hash, sig, true)
+        self.tx.signature_hash().0 == self.hash && shared::verify(self.owner, self.hash, sig, true)
     }
     /// Attach an external signature to a copy after checking it.
     pub fn with_signature(&self, sig: &[u8]) -> Result<Self, &'static str> {
         if !self.verify(sig) {
             return Err("invalid owner signature");
         }
+        let signature = Signature::try_from(sig).map_err(|_| "invalid signature")?;
+        let tx = self.tx.clone().into_signed(signature);
         let mut signed = self.clone();
-        // v stores the network and the bit needed to recover the signer.
-        let v = 35 + 2 * self.chain + u64::from(sig[64]);
-        let r = minimal(&sig[..32]);
-        let s = minimal(&sig[32..64]);
-        signed.bytes = self.rlp(v, r, s);
+        signed.bytes.clear();
+        tx.rlp_encode(&mut signed.bytes);
         signed.json = self.description();
-        signed.json["v"] = json!(v);
-        signed.json["r"] = json!(hex::encode(r));
-        signed.json["s"] = json!(hex::encode(s));
+        signed.json["v"] = json!(to_eip155_v(
+            sig[64],
+            self.tx.chain_id.expect("EIP-155 chain")
+        ));
+        signed.json["r"] = json!(hex::encode(signature.r().to_be_bytes_trimmed_vec()));
+        signed.json["s"] = json!(hex::encode(signature.s().to_be_bytes_trimmed_vec()));
         signed.json["signature"] = json!(hex::encode(sig));
-        signed.json["txID"] = json!(hex::encode(Keccak256::digest(&signed.bytes)));
+        signed.json["txID"] = json!(hex::encode(tx.hash()));
         Ok(signed)
     }
     /// Sign locally without sending anything to a node.
