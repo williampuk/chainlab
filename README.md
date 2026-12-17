@@ -48,31 +48,36 @@ For a real testnet submission, check balances, contract address, token decimals 
 
 ## Offline signing
 
-Use the Go and Rust tests as editable utilities for building and inspecting real transaction data. They start with saved example inputs and never broadcast. Run either test suite from the repository root. Each prints the signing digest, signed JSON and full signed transaction in hex. A fresh secp256k1 key is generated in memory on every run.
+Use the Go and Rust tests as editable utilities for building and inspecting real transaction data. They start with saved example inputs and never broadcast. Run either test suite from the repository root. Each prints the signing digest, signed JSON and full signed transaction in hex. Each local signing case generates its own fresh secp256k1 key in memory.
 
 ```sh
 (cd go && go test -count=1 -v ./...)
 (cd rust && cargo test --locked -- --nocapture)
 ```
 
-In [go/tron/tron_test.go](go/tron/tron_test.go), set `blockIDHex` to the 64 hex digits of the Shasta block ID without `0x`, `timestampMS` to Unix milliseconds and `feeLimitSun` to the contract fee cap in sun. Run `(cd go && go test -count=1 -v -run TestTransactions ./tron)` to inspect the resulting JSON. Keep these values fixed when testing an external signature. The regression vectors use a separate fixed block.
+### Edit one transaction
 
-In [rust/tests/tron.rs](rust/tests/tron.rs), paste a full Shasta `blockID` into `BLOCK_ID_HEX` and set `TIMESTAMP_MS` in Unix milliseconds. Run `(cd rust && cargo test --test tron transactions -- --nocapture)` to inspect `ref_block_bytes` and `ref_block_hash` in the JSON. The external signature test shares these inputs. Keep them unchanged between signing and verification. The regression vectors use a separate fixed block.
-
-**TRON timing** — Set `timestampMS` (Go) or `TIMESTAMP_MS` (Rust) to **0** to use the current clock once per run. Set `lifetimeMS` or `LIFETIME_MS` to the number of milliseconds before expiration (default 60,000). Updating the clock does not refresh the block ID. For external signing, copy the printed timestamp back into the test before rerunning with the signature. Changing any signed input requires a new signature.
-
-### Build a token transfer
-
-Paste the contract deployed on your testnet into the matching constant. The supplied addresses are placeholders.
+Each Go subtest in `TestTransactions` and each Rust `transactions_*` test has its own `call` and `params`. Edit only the example you want to run. Repeated values are intentional. The other methods, external signing examples and fixed vectors use their own inputs.
 
 | Network | Go | Rust | Accepted address |
 | --- | --- | --- | --- |
-| Shasta TRC-20 | [`trc20Contract`](go/tron/tron_test.go) | [`TRC20_CONTRACT`](rust/tests/tron.rs) | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
-| Sepolia ERC-20 | [`erc20Contract`](go/eth/eth_test.go) | [`ERC20_CONTRACT`](rust/tests/eth.rs) | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
+| Shasta TRX and TRC-20 | [Go TRON](go/tron/tron_test.go) | [Rust TRON](rust/tests/tron.rs) | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
+| Sepolia ETH and ERC-20 | [Go ETH](go/eth/eth_test.go) | [Rust ETH](rust/tests/eth.rs) | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
 
-Set `recipientAddress` (Go) or `RECIPIENT_ADDRESS` (Rust) using the same format. Edit the transfer amount in `cases` in base units. Run the transaction tests above. For the transfer, look for `a9059cbb` at the start of the call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data. The other token calls share the contract and use the recipient as the spender for approvals.
+For a token transfer, edit `Token`, `To` and `Amount` in Go or `token`, `to` and `amount` in Rust. Replace the placeholder contract and recipient and enter the amount in token base units. To run just that transfer, use the matching command from the repository root.
 
-To sign the transfer externally, select index 1 in the external signature test instead of index 0 (native). Adjust the Rust array length if adding or removing rows. Fixed hash checks have their own inputs.
+```sh
+(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer[(]' ./tron)
+(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer[(]' ./eth)
+(cd rust && cargo test --locked --test tron transactions_transfer -- --exact --nocapture)
+(cd rust && cargo test --locked --test eth transactions_transfer -- --exact --nocapture)
+```
+
+Look for `a9059cbb` at the start of the transfer call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data.
+
+**Shasta inputs** — Set `blockIDHex` (Go) or `block_id_hex` (Rust) to the full 64 hex digits of the Shasta block ID without `0x`. Set `timestampMS` or `timestamp_ms` to Unix milliseconds, or use `0` to read the clock once for that case. Set `lifetimeMS` or `lifetime_ms` to the milliseconds until expiration (default 60,000). Token calls also need a positive `feeLimitSun` or `fee_limit_sun`. Updating the clock does not refresh the block ID.
+
+**Sepolia inputs** — Set the sender’s nonce, gas price in wei per gas and gas limit in the case’s `params`. Each example starts with offline values.
 
 | Call | Meaning |
 | --- | --- |
@@ -105,7 +110,7 @@ The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with S
 Open `TestExternalSignature` in [Go TRON](go/tron/tron_test.go) or [Go ETH](go/eth/eth_test.go), or `external_signature` in [Rust TRON](rust/tests/tron.rs) or [Rust ETH](rust/tests/eth.rs).
 
 1. Set Go `publicKey` or Rust `public_key` to your secp256k1 public key. Paste the Base64 DER string directly (for example, `MFYwEAYH…`), without PEM headers. Line breaks and omitted trailing padding are accepted. You can also paste hex (optional `0x`) or use `"@/absolute/path/signer.der"` or `"@/absolute/path/signer.sec"` for binary files. Both accept DER SubjectPublicKeyInfo and raw SEC1 points (33-byte compressed or 65-byte uncompressed). Leave it empty to use the owner address instead. Keep private keys with your signer.
-2. Set `caseIndex` or `case_index` to 0 for native, 1 for token transfer, or 2 for approval. Check the transaction inputs, including Shasta timing or Sepolia nonce and gas. Run the matching command.
+2. Edit the external signature test’s own `call` and `params`. It starts with a native transfer. To sign a token call, copy both blocks from the corresponding local test into the external signature test, keeping your own signer settings. Run the matching command.
 
 ```sh
 (cd go && go test -count=1 -v -run TestExternalSignature ./tron)
@@ -114,10 +119,10 @@ Open `TestExternalSignature` in [Go TRON](go/tron/tron_test.go) or [Go ETH](go/e
 (cd rust && cargo test --test eth external_signature -- --ignored --nocapture)
 ```
 
-3. Check the derived 20-byte owner and unsigned JSON. Sign the printed digest directly. Keep all inputs fixed for the second run, including the printed TRON timestamp. Supply Go `signatureHex` or export Rust `ETH_SIGNATURE` or `TRON_SIGNATURE` and rerun to verify and print signed JSON and bytes.
+3. Check the derived 20-byte owner and unsigned JSON. Sign the printed digest directly. Keep all inputs fixed for the second run. If you used zero for the TRON timestamp, paste the printed timestamp into this test before rerunning it. Supply Go `signatureHex` or export Rust `ETH_SIGNATURE` or `TRON_SIGNATURE` and rerun to verify and print signed JSON and bytes.
 
 Use hex without 0x, containing 32-byte big-endian R, 32-byte big-endian S and one recovery byte (00 or 01). For DER output, decode and pad the scalars first. If the signer omits the recovery byte, try both values and keep the one that verifies for the expected owner. An empty signature stops after printing the unsigned transaction and digest.
 
-The offline TRON fixtures use invented addresses, a synthetic block reference and expired timestamps. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
+The editable TRON examples use placeholder addresses and a historical block and timestamp. The fixed vectors use a synthetic block reference. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
 
 See the [TRON transaction guide](https://developers.tron.network/docs/transaction), [protobuf schema](https://github.com/tronprotocol/protocol/blob/master/core/Tron.proto) and [TRC-20 interface](https://developers.tron.network/docs/trc20-protocol-interface).

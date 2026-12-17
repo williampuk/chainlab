@@ -1,33 +1,154 @@
 use chainlab::tron::{Address, Call, Method, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
-// Paste Shasta's full blockID here (64 hex digits, without 0x).
-// This saved block and timestamp are historical, so the example stays offline.
-// Keep both values fixed between printing a digest and testing its signature.
-const BLOCK_ID_HEX: &str = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565";
-const TIMESTAMP_MS: i64 = 1_797_221_454_000; // Set to 0 for the current time.
-const LIFETIME_MS: i64 = 60_000; // Milliseconds until expiration.
-const FEE_LIMIT_SUN: i64 = 100_000_000; // Only used for contract calls.
-
-fn fixture_transaction(sender: Address, call: Call) -> Transaction {
-    // Decode the explorer's hex text into the 32 bytes build_shasta expects.
-    let mut block_id = [0_u8; 32];
-    hex::decode_to_slice(BLOCK_ID_HEX, &mut block_id)
-        .expect("BLOCK_ID_HEX must contain exactly 64 hex digits without 0x");
-    // Read the clock once so all builds in this run share a timestamp.
-    static START_MS: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64
-    });
-    let now = if TIMESTAMP_MS == 0 {
-        *START_MS
-    } else {
-        TIMESTAMP_MS
+// Edit each test independently. Use T... Base58Check or 41-prefixed hex for addresses.
+#[test]
+fn transactions_native() {
+    let call = Call {
+        method: Method::Native,
+        token: [0; 20],
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
+        amount: 1_000_000, // 1 TRX in sun
     };
-    Transaction::build_shasta_with_lifetime(sender, call, block_id, now, LIFETIME_MS, FEE_LIMIT_SUN)
-        .expect("invalid Shasta transaction fixture")
+    let params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 0,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_transfer() {
+    let call = Call {
+        method: Method::Transfer,
+        token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
+        amount: 50, // token base units
+    };
+    let params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 100_000_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_approve() {
+    let call = Call {
+        method: Method::Approve,
+        token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid spender"),
+        amount: 50, // token base units
+    };
+    let params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 100_000_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_transfer_from() {
+    let call = Call {
+        method: Method::TransferFrom(
+            parse_address("410000000000000000000000000000000000000004").expect("invalid source"),
+        ),
+        token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
+        amount: 50, // token base units
+    };
+    let params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 100_000_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_approve_from() {
+    let call = Call {
+        method: Method::ApproveFrom(
+            parse_address("410000000000000000000000000000000000000004").expect("invalid source"),
+        ),
+        token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid spender"),
+        amount: 50, // token base units
+    };
+    let params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 100_000_000,
+    };
+    check_transaction(call, params);
+}
+
+struct ShastaParams {
+    block_id_hex: &'static str,
+    timestamp_ms: i64,
+    lifetime_ms: i64,
+    fee_limit_sun: i64,
+}
+
+impl ShastaParams {
+    fn build(&mut self, sender: Address, call: Call) -> Transaction {
+        let mut block_id = [0_u8; 32];
+        hex::decode_to_slice(self.block_id_hex, &mut block_id)
+            .expect("block_id_hex must contain exactly 64 hex digits without 0x");
+        if self.timestamp_ms == 0 {
+            self.timestamp_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
+        }
+        Transaction::build_shasta_with_lifetime(
+            sender,
+            call,
+            block_id,
+            self.timestamp_ms,
+            self.lifetime_ms,
+            self.fee_limit_sun,
+        )
+        .expect("invalid Shasta transaction")
+    }
+}
+
+fn check_transaction(call: Call, mut params: ShastaParams) {
+    // Generate an ephemeral owner. Never print the private key.
+    let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
+    let sender = owner(&public);
+    let tx = params.build(sender, call);
+    let signed = tx.sign(&key).unwrap();
+    println!(
+        "hash={}\n{}\nbytes={}",
+        hex::encode(tx.hash),
+        signed.json,
+        hex::encode(signed.bytes)
+    );
+    let mut sig = hex::decode(signed.json["signature"][0].as_str().unwrap()).unwrap();
+    assert_eq!(signed.hash, tx.hash);
+    assert!(tx.verify(&sig));
+    let changed = params.build(
+        sender,
+        Call {
+            amount: if call.amount == 1 { 2 } else { 1 },
+            ..call
+        },
+    );
+    let wrong = params.build(address(9), call);
+    assert!(!changed.verify(&sig));
+    assert!(!wrong.verify(&sig));
+    assert!(!tx.verify(&sig[..64]));
+    sig[64] ^= 1;
+    assert!(!tx.verify(&sig));
 }
 
 fn address(last: u8) -> Address {
@@ -36,75 +157,9 @@ fn address(last: u8) -> Address {
     a
 }
 
-// Replace these placeholders with T... Base58Check or 41-prefixed hex. Amounts are in base units.
-const TRC20_CONTRACT: &str = "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg";
-const RECIPIENT_ADDRESS: &str = "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH";
-
-fn cases() -> [Call; 5] {
-    let token_call = Call {
-        method: Method::Transfer,
-        token: parse_address(TRC20_CONTRACT).expect("invalid TRC20_CONTRACT"),
-        to: parse_address(RECIPIENT_ADDRESS).expect("invalid RECIPIENT_ADDRESS"),
-        amount: 50,
-    };
-    [
-        Call {
-            method: Method::Native,
-            amount: 1_000_000,
-            ..token_call
-        }, // 1 TRX in sun
-        token_call,
-        Call {
-            method: Method::Approve,
-            ..token_call
-        },
-        Call {
-            method: Method::TransferFrom(address(4)),
-            ..token_call
-        },
-        Call {
-            method: Method::ApproveFrom(address(4)),
-            ..token_call
-        },
-    ]
-}
-
-#[test]
-fn transactions() {
-    // Generate an ephemeral owner. Never print the private key.
-    let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
-    let sender = owner(&public);
-    for call in cases() {
-        let tx = fixture_transaction(sender, call);
-        let signed = tx.sign(&key).unwrap();
-        println!(
-            "hash={}\n{}\nbytes={}",
-            hex::encode(tx.hash),
-            signed.json,
-            hex::encode(signed.bytes)
-        );
-        let mut sig = hex::decode(signed.json["signature"][0].as_str().unwrap()).unwrap();
-        assert_eq!(signed.hash, tx.hash);
-        assert!(tx.verify(&sig));
-        let changed = fixture_transaction(
-            sender,
-            Call {
-                amount: call.amount + 1,
-                ..call
-            },
-        );
-        let wrong = fixture_transaction(address(9), call);
-        assert!(!changed.verify(&sig));
-        assert!(!wrong.verify(&sig));
-        assert!(!tx.verify(&sig[..64]));
-        sig[64] ^= 1;
-        assert!(!tx.verify(&sig));
-    }
-}
-
 #[test]
 fn vectors() {
-    // Keep the original synthetic block here so editing BLOCK_ID_HEX leaves these hashes stable.
+    // Keep the original synthetic block here so editing a Shasta block ID leaves these hashes stable.
     let expected = [
         "43c0aa0e54d0b28b9fee2c7eb7c5e43828f26ebd10064336dbd2a1a680ba4af0",
         "b85ff13bdb034963166fbdac8b1580593782ad977903126038b96b7e1e34902d",
@@ -178,16 +233,29 @@ fn signed_vectors() {
 fn external_signature() {
     // Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
     let public_key = "";
-    let case_index = 0; // 0 native, 1 token transfer, 2 approve
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
+    // Copy the call and params from another test to sign that example.
+    let call = Call {
+        method: Method::Native,
+        token: [0; 20],
+        to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
+        amount: 1_000_000, // 1 TRX in sun
+    };
+    let mut params = ShastaParams {
+        block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+        timestamp_ms: 1_797_221_454_000, // Unix ms, 0 for now
+        lifetime_ms: 60_000,             // ms until expiration
+        fee_limit_sun: 0,
+    };
+
     let sender = match public_key {
         "" => parse_address(owner_hex).expect("invalid owner"),
         key => chainlab::shared::load_owner(key).expect("invalid signer public key"),
     };
-    let tx = fixture_transaction(sender, cases()[case_index]);
-    println!("TIMESTAMP_MS={}", tx.json["raw_data"]["timestamp"]);
+    let tx = params.build(sender, call);
+    println!("timestamp_ms={}", tx.json["raw_data"]["timestamp"]);
     println!("owner={} unsigned={}", hex::encode(sender), tx.json);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {

@@ -12,100 +12,161 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
-// Paste the full Shasta blockID here. This historical example is expired.
-// Keep these inputs unchanged between printing a digest and verifying its signature.
-const (
-	blockIDHex  = "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565"
-	timestampMS = 1_797_221_454_000 // Unix milliseconds. Set to 0 for the current time.
-	lifetimeMS  = 60_000            // Milliseconds until expiration
-	feeLimitSun = 100_000_000       // Only used for contract calls
-)
+// Edit each subtest independently. Use T... Base58Check or 41-prefixed hex for addresses.
+func TestTransactions(t *testing.T) {
+	t.Run(string(Native), func(t *testing.T) {
+		call := Call{
+			Method: Native,
+			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+			Amount: 1_000_000,                                            // 1 TRX in sun
+		}
+		params := shastaParams{
+			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+			lifetimeMS:  60_000,            // ms until expiration
+		}
+		checkTransaction(t, call, params)
+	})
 
-// Read the clock once so every build in this run uses the same timestamp.
-var startMS = time.Now().UnixMilli()
+	t.Run(string(Transfer), func(t *testing.T) {
+		call := Call{
+			Method: Transfer,
+			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+			Amount: 50,                                                   // token base units
+		}
+		params := shastaParams{
+			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+			lifetimeMS:  60_000,            // ms until expiration
+			feeLimitSun: 100_000_000,
+		}
+		checkTransaction(t, call, params)
+	})
 
-func fixtureTransaction(t *testing.T, owner Address, call Call) *Transaction {
+	t.Run(string(Approve), func(t *testing.T) {
+		call := Call{
+			Method: Approve,
+			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
+			Amount: 50,                                                   // token base units
+		}
+		params := shastaParams{
+			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+			lifetimeMS:  60_000,            // ms until expiration
+			feeLimitSun: 100_000_000,
+		}
+		checkTransaction(t, call, params)
+	})
+
+	t.Run(string(TransferFrom), func(t *testing.T) {
+		call := Call{
+			Method: TransferFrom,
+			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
+			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+			Amount: 50,                                                   // token base units
+		}
+		params := shastaParams{
+			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+			lifetimeMS:  60_000,            // ms until expiration
+			feeLimitSun: 100_000_000,
+		}
+		checkTransaction(t, call, params)
+	})
+
+	t.Run(string(ApproveFrom), func(t *testing.T) {
+		call := Call{
+			Method: ApproveFrom,
+			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
+			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
+			Amount: 50,                                                   // token base units
+		}
+		params := shastaParams{
+			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+			lifetimeMS:  60_000,            // ms until expiration
+			feeLimitSun: 100_000_000,
+		}
+		checkTransaction(t, call, params)
+	})
+}
+
+func mustAddress(t *testing.T, text string) Address {
 	t.Helper()
-	// Each pair of hex digits represents one byte. BuildShasta extracts the
-	// block reference from the resulting 32 bytes.
-	id, err := hex.DecodeString(blockIDHex)
+	addr, err := ParseAddress(text)
+	if err != nil {
+		t.Fatalf("invalid address %q: %v", text, err)
+	}
+	return addr
+}
+
+type shastaParams struct {
+	blockIDHex  string
+	timestampMS int64
+	lifetimeMS  int64
+	feeLimitSun int64
+}
+
+func (p *shastaParams) build(t *testing.T, sender Address, call Call) *Transaction {
+	t.Helper()
+	id, err := hex.DecodeString(p.blockIDHex)
 	if err != nil || len(id) != 32 {
 		t.Fatal("blockIDHex must contain exactly 64 hex digits without 0x")
 	}
-	now := int64(timestampMS)
-	if now == 0 {
-		now = startMS
+	if p.timestampMS == 0 {
+		p.timestampMS = time.Now().UnixMilli()
 	}
-	tx, err := BuildShastaWithLifetime(owner, call, [32]byte(id), now, lifetimeMS, feeLimitSun)
+	tx, err := BuildShastaWithLifetime(sender, call, [32]byte(id), p.timestampMS, p.lifetimeMS, p.feeLimitSun)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return tx
 }
 
-// Replace these placeholders with T... Base58Check or 41-prefixed hex. Amounts are in base units.
-const trc20Contract = "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"
-const recipientAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"
-
-func cases(t *testing.T) []Call {
+func checkTransaction(t *testing.T, c Call, params shastaParams) {
 	t.Helper()
-	token, err := ParseAddress(trc20Contract)
-	if err != nil {
-		t.Fatalf("trc20Contract: %v", err)
-	}
-	recipient, err := ParseAddress(recipientAddress)
-	if err != nil {
-		t.Fatalf("recipientAddress: %v", err)
-	}
-	return []Call{
-		{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
-		{Method: Transfer, Token: token, To: recipient, Amount: 50},
-		{Method: Approve, Token: token, To: recipient, Amount: 50},
-		{Method: TransferFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
-		{Method: ApproveFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
-	}
-}
-
-func TestTransactions(t *testing.T) {
 	key, err := secp.GeneratePrivateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer key.Zero()
 	owner := Owner(key.PubKey())
-	for _, c := range cases(t) {
-		t.Run(string(c.Method), func(t *testing.T) {
-			tx := fixtureTransaction(t, owner, c)
-			signed, err := tx.Sign(key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("hash=%x\n%s\nbytes=%x", tx.Hash, signed.JSON, signed.Bytes)
-			var view struct{ Signature []string }
-			if err = json.Unmarshal(signed.JSON, &view); err != nil {
-				t.Fatal(err)
-			}
-			sig, err := hex.DecodeString(view.Signature[0])
-			if err != nil || !tx.Verify(sig) || signed.Hash != tx.Hash {
-				t.Fatal("signature failed")
-			}
-			changed := c
-			changed.Amount++
-			other := fixtureTransaction(t, owner, changed)
-			wrong := fixtureTransaction(t, Address{19: 9}, c)
-			if other.Verify(sig) || wrong.Verify(sig) || tx.Verify(sig[:64]) {
-				t.Fatal("accepted invalid signature")
-			}
-			sig[64] ^= 1
-			if tx.Verify(sig) {
-				t.Fatal("accepted wrong recovery ID")
-			}
-		})
+	tx := params.build(t, owner, c)
+	signed, err := tx.Sign(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("hash=%x\n%s\nbytes=%x", tx.Hash, signed.JSON, signed.Bytes)
+	var view struct{ Signature []string }
+	if err = json.Unmarshal(signed.JSON, &view); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := hex.DecodeString(view.Signature[0])
+	if err != nil || !tx.Verify(sig) || signed.Hash != tx.Hash {
+		t.Fatal("signature failed")
+	}
+	changed := c
+	changed.Amount = 1
+	if c.Amount == 1 {
+		changed.Amount = 2
+	}
+	other := params.build(t, owner, changed)
+	wrong := params.build(t, Address{19: 9}, c)
+	if other.Verify(sig) || wrong.Verify(sig) || tx.Verify(sig[:64]) {
+		t.Fatal("accepted invalid signature")
+	}
+	sig[64] ^= 1
+	if tx.Verify(sig) {
+		t.Fatal("accepted wrong recovery ID")
 	}
 }
 
 func TestVectors(t *testing.T) {
-	// Build keeps the original synthetic block so editing blockIDHex preserves these hashes.
+	// Build keeps the original synthetic block so editing a Shasta block ID preserves these hashes.
 	want := []string{"43c0aa0e54d0b28b9fee2c7eb7c5e43828f26ebd10064336dbd2a1a680ba4af0",
 		"b85ff13bdb034963166fbdac8b1580593782ad977903126038b96b7e1e34902d",
 		"12b4f53dd33ff7d3ebfafdc40d0ed5f20b883171fedd0f3606005efa0f13cc2e",
@@ -160,8 +221,19 @@ func TestExternalSignature(t *testing.T) {
 	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
 	const publicKey = ""
 	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
-	const caseIndex = 0                                         // 0 native, 1 token transfer, 2 approve
 	const signatureHex = ""                                     // R || S || recovery ID
+	// Copy the call and params from another subtest to sign that example.
+	call := Call{
+		Method: Native,
+		To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+		Amount: 1_000_000,                                            // 1 TRX in sun
+	}
+	params := shastaParams{
+		blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+		timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+		lifetimeMS:  60_000,            // ms until expiration
+	}
+
 	var sender Address
 	var err error
 	if publicKey != "" {
@@ -172,7 +244,7 @@ func TestExternalSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := fixtureTransaction(t, sender, cases(t)[caseIndex])
+	tx := params.build(t, sender, call)
 	t.Logf("timestampMS=%v", tx.description["timestamp"])
 	t.Logf("owner=%x unsigned=%s", sender, tx.JSON)
 	t.Logf("sign this digest once: %x", tx.Hash)

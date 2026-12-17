@@ -10,67 +10,117 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
-// Replace these placeholders with 0x + 40 hex digits. Amounts are in base units.
-const erc20Contract = "0x0000000000000000000000000000000000000003"
-const recipientAddress = "0x0000000000000000000000000000000000000002"
+// Edit each subtest independently. Use 0x + 40 hex digits for addresses.
+func TestTransactions(t *testing.T) {
+	t.Run(string(Native), func(t *testing.T) {
+		call := Call{
+			Method: Native,
+			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+			Amount: 1_000_000_000_000_000_000,                                    // 1 ETH in wei
+		}
+		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
+		checkTransaction(t, call, params)
+	})
 
-func cases(t *testing.T) []Call {
-	t.Helper()
-	token, err := ParseAddress(erc20Contract)
-	if err != nil {
-		t.Fatalf("erc20Contract: %v", err)
-	}
-	recipient, err := ParseAddress(recipientAddress)
-	if err != nil {
-		t.Fatalf("recipientAddress: %v", err)
-	}
-	return []Call{
-		{Method: Native, To: recipient, Amount: 1_000_000_000_000_000_000}, // 1 ETH in wei
-		{Method: Transfer, Token: token, To: recipient, Amount: 50},
-		{Method: Approve, Token: token, To: recipient, Amount: 50},
-		{Method: TransferFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
-		{Method: ApproveFrom, Token: token, From: Address{19: 4}, To: recipient, Amount: 50},
-	}
+	t.Run(string(Transfer), func(t *testing.T) {
+		call := Call{
+			Method: Transfer,
+			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+			Amount: 50,                                                           // token base units
+		}
+		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
+		checkTransaction(t, call, params)
+	})
+
+	t.Run(string(Approve), func(t *testing.T) {
+		call := Call{
+			Method: Approve,
+			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
+			Amount: 50,                                                           // token base units
+		}
+		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
+		checkTransaction(t, call, params)
+	})
+
+	t.Run(string(TransferFrom), func(t *testing.T) {
+		call := Call{
+			Method: TransferFrom,
+			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
+			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+			Amount: 50,                                                           // token base units
+		}
+		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
+		checkTransaction(t, call, params)
+	})
+
+	t.Run(string(ApproveFrom), func(t *testing.T) {
+		call := Call{
+			Method: ApproveFrom,
+			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
+			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
+			Amount: 50,                                                           // token base units
+		}
+		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
+		checkTransaction(t, call, params)
+	})
 }
 
-func TestTransactions(t *testing.T) {
+func mustAddress(t *testing.T, text string) Address {
+	t.Helper()
+	addr, err := ParseAddress(text)
+	if err != nil {
+		t.Fatalf("invalid address %q: %v", text, err)
+	}
+	return addr
+}
+
+func checkTransaction(t *testing.T, c Call, params Params) {
+	t.Helper()
 	key, err := secp.GeneratePrivateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer key.Zero()
 	owner := Owner(key.PubKey())
-	for _, c := range cases(t) {
-		t.Run(string(c.Method), func(t *testing.T) {
-			tx, err := Build(owner, c)
-			if err != nil {
-				t.Fatal(err)
-			}
-			signed, err := tx.Sign(key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("hash=%x\n%s\nbytes=%x", tx.Hash, signed.JSON, signed.Bytes)
-			var view struct{ Signature string }
-			if err = json.Unmarshal(signed.JSON, &view); err != nil {
-				t.Fatal(err)
-			}
-			sig, err := hex.DecodeString(view.Signature)
-			if err != nil || !tx.Verify(sig) || signed.Hash != tx.Hash {
-				t.Fatal("signature failed")
-			}
-			changed := c
-			changed.Amount++
-			other, _ := Build(owner, changed)
-			wrong, _ := Build(Address{19: 9}, c)
-			if other.Verify(sig) || wrong.Verify(sig) || tx.Verify(sig[:64]) {
-				t.Fatal("accepted invalid signature")
-			}
-			sig[64] ^= 1
-			if tx.Verify(sig) {
-				t.Fatal("accepted wrong recovery ID")
-			}
-		})
+	build := func(sender Address, call Call) *Transaction {
+		t.Helper()
+		tx, err := BuildSepolia(sender, call, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	tx := build(owner, c)
+	signed, err := tx.Sign(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("hash=%x\n%s\nbytes=%x", tx.Hash, signed.JSON, signed.Bytes)
+	var view struct{ Signature string }
+	if err = json.Unmarshal(signed.JSON, &view); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := hex.DecodeString(view.Signature)
+	if err != nil || !tx.Verify(sig) || signed.Hash != tx.Hash {
+		t.Fatal("signature failed")
+	}
+	changed := c
+	changed.Amount = 1
+	if c.Amount == 1 {
+		changed.Amount = 2
+	}
+	other := build(owner, changed)
+	wrong := build(Address{19: 9}, c)
+	if other.Verify(sig) || wrong.Verify(sig) || tx.Verify(sig[:64]) {
+		t.Fatal("accepted invalid signature")
+	}
+	sig[64] ^= 1
+	if tx.Verify(sig) {
+		t.Fatal("accepted wrong recovery ID")
 	}
 }
 
@@ -108,8 +158,15 @@ func TestExternalSignature(t *testing.T) {
 	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
 	const publicKey = ""
 	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
-	const caseIndex = 0                                         // 0 native, 1 token transfer, 2 approve
 	const signatureHex = ""                                     // R || S || recovery ID
+	// Copy the call and params from another subtest to sign that example.
+	call := Call{
+		Method: Native,
+		To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+		Amount: 1_000_000_000_000_000_000,                                    // 1 ETH in wei
+	}
+	params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
+
 	var sender Address
 	var err error
 	if publicKey != "" {
@@ -120,7 +177,7 @@ func TestExternalSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx, err := Build(sender, cases(t)[caseIndex])
+	tx, err := BuildSepolia(sender, call, params)
 	if err != nil {
 		t.Fatal(err)
 	}

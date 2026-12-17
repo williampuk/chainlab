@@ -1,77 +1,130 @@
-use chainlab::eth::{Address, Call, Method, Transaction, owner, parse_address};
+use chainlab::eth::{Address, Call, Method, Params, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
+
+// Edit each test independently. Use 0x + 40 hex digits for addresses.
+#[test]
+fn transactions_native() {
+    let call = Call {
+        method: Method::Native,
+        token: [0; 20],
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
+        amount: 1_000_000_000_000_000_000, // 1 ETH in wei
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 21_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_transfer() {
+    let call = Call {
+        method: Method::Transfer,
+        token: parse_address("0x0000000000000000000000000000000000000003")
+            .expect("invalid contract"),
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
+        amount: 50, // token base units
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 100_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_approve() {
+    let call = Call {
+        method: Method::Approve,
+        token: parse_address("0x0000000000000000000000000000000000000003")
+            .expect("invalid contract"),
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
+        amount: 50, // token base units
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 100_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_transfer_from() {
+    let call = Call {
+        method: Method::TransferFrom(
+            parse_address("0x0000000000000000000000000000000000000004").expect("invalid source"),
+        ),
+        token: parse_address("0x0000000000000000000000000000000000000003")
+            .expect("invalid contract"),
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
+        amount: 50, // token base units
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 100_000,
+    };
+    check_transaction(call, params);
+}
+
+#[test]
+fn transactions_approve_from() {
+    let call = Call {
+        method: Method::ApproveFrom(
+            parse_address("0x0000000000000000000000000000000000000004").expect("invalid source"),
+        ),
+        token: parse_address("0x0000000000000000000000000000000000000003")
+            .expect("invalid contract"),
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
+        amount: 50, // token base units
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 100_000,
+    };
+    check_transaction(call, params);
+}
+
+fn check_transaction(call: Call, params: Params) {
+    // Generate an ephemeral owner. Never print the private key.
+    let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
+    let sender = owner(&public);
+    let build = |sender, call| Transaction::build_sepolia(sender, call, params).unwrap();
+    let tx = build(sender, call);
+    let signed = tx.sign(&key).unwrap();
+    println!(
+        "hash={}\n{}\nbytes={}",
+        hex::encode(tx.hash),
+        signed.json,
+        hex::encode(signed.bytes)
+    );
+    let mut sig = hex::decode(signed.json["signature"].as_str().unwrap()).unwrap();
+    assert_eq!(signed.hash, tx.hash);
+    assert!(tx.verify(&sig));
+    let changed = build(
+        sender,
+        Call {
+            amount: if call.amount == 1 { 2 } else { 1 },
+            ..call
+        },
+    );
+    let wrong = build(address(9), call);
+    assert!(!changed.verify(&sig));
+    assert!(!wrong.verify(&sig));
+    assert!(!tx.verify(&sig[..64]));
+    sig[64] ^= 1;
+    assert!(!tx.verify(&sig));
+}
 
 fn address(last: u8) -> Address {
     let mut a = [0; 20];
     a[19] = last;
     a
-}
-
-// Replace these placeholders with 0x + 40 hex digits. Amounts are in base units.
-const ERC20_CONTRACT: &str = "0x0000000000000000000000000000000000000003";
-const RECIPIENT_ADDRESS: &str = "0x0000000000000000000000000000000000000002";
-
-fn cases() -> [Call; 5] {
-    let token_call = Call {
-        method: Method::Transfer,
-        token: parse_address(ERC20_CONTRACT).expect("invalid ERC20_CONTRACT"),
-        to: parse_address(RECIPIENT_ADDRESS).expect("invalid RECIPIENT_ADDRESS"),
-        amount: 50,
-    };
-    [
-        Call {
-            method: Method::Native,
-            amount: 1_000_000_000_000_000_000,
-            ..token_call
-        }, // 1 ETH in wei
-        token_call,
-        Call {
-            method: Method::Approve,
-            ..token_call
-        },
-        Call {
-            method: Method::TransferFrom(address(4)),
-            ..token_call
-        },
-        Call {
-            method: Method::ApproveFrom(address(4)),
-            ..token_call
-        },
-    ]
-}
-
-#[test]
-fn transactions() {
-    // Generate an ephemeral owner. Never print the private key.
-    let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
-    let sender = owner(&public);
-    for call in cases() {
-        let tx = Transaction::build(sender, call).unwrap();
-        let signed = tx.sign(&key).unwrap();
-        println!(
-            "hash={}\n{}\nbytes={}",
-            hex::encode(tx.hash),
-            signed.json,
-            hex::encode(signed.bytes)
-        );
-        let mut sig = hex::decode(signed.json["signature"].as_str().unwrap()).unwrap();
-        assert_eq!(signed.hash, tx.hash);
-        assert!(tx.verify(&sig));
-        let changed = Transaction::build(
-            sender,
-            Call {
-                amount: call.amount + 1,
-                ..call
-            },
-        )
-        .unwrap();
-        let wrong = Transaction::build(address(9), call).unwrap();
-        assert!(!changed.verify(&sig));
-        assert!(!wrong.verify(&sig));
-        assert!(!tx.verify(&sig[..64]));
-        sig[64] ^= 1;
-        assert!(!tx.verify(&sig));
-    }
 }
 
 #[test]
@@ -121,15 +174,27 @@ fn vectors() {
 fn external_signature() {
     // Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
     let public_key = "";
-    let case_index = 0; // 0 native, 1 token transfer, 2 approve
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("ETH_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
+    // Copy the call and params from another test to sign that example.
+    let call = Call {
+        method: Method::Native,
+        token: [0; 20],
+        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
+        amount: 1_000_000_000_000_000_000, // 1 ETH in wei
+    };
+    let params = Params {
+        nonce: 9,
+        gas_price: 20_000_000_000, // wei per gas
+        gas_limit: 21_000,
+    };
+
     let sender = match public_key {
         "" => parse_address(owner_hex).expect("invalid owner"),
         key => chainlab::shared::load_owner(key).expect("invalid signer public key"),
     };
-    let tx = Transaction::build(sender, cases()[case_index]).unwrap();
+    let tx = Transaction::build_sepolia(sender, call, params).unwrap();
     println!("owner={} unsigned={}", hex::encode(sender), tx.json);
     println!("sign this digest once: {}", hex::encode(tx.hash));
     if signature_hex.is_empty() {
