@@ -80,7 +80,8 @@ pub struct Call {
     /// Contract address. Ignored for native ETH and TRX.
     pub token: Address,
     pub to: Address, // spender for approvals
-    pub amount: i64, // positive base units
+    /// Base units. Token amounts may be zero.
+    pub amount: U256,
 }
 
 sol! {
@@ -93,8 +94,7 @@ sol! {
 impl Call {
     pub(crate) fn calldata(self) -> Option<Vec<u8>> {
         let to = self.to.into();
-        // Both transaction builders check for positive base units first.
-        let amount = U256::from(self.amount as u64);
+        let amount = self.amount;
         Some(match self.method {
             Method::Native => return None,
             Method::Transfer => transferCall { to, amount }.abi_encode(),

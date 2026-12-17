@@ -5,13 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"strings"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -44,8 +44,8 @@ const (
 // An approval sets a spending allowance. It does not move tokens.
 type Call struct {
 	Method          Method
-	Token, From, To Address // To means spender for approvals.
-	Amount          int64   // Positive base units, deliberately limited to int64.
+	Token, From, To Address      // To means spender for approvals.
+	Amount          *uint256.Int // Base units. Token amounts may be zero.
 }
 
 // Use the method signatures above as the single source of the token ABI.
@@ -71,11 +71,11 @@ var tokenABI = func() abi.ABI {
 
 // Calldata encodes a token call for Ethereum or TRON.
 func (c Call) Calldata() ([]byte, error) {
-	if c.Amount <= 0 {
-		return nil, errors.New("expected positive base units")
+	if c.Amount == nil {
+		return nil, errors.New("missing token amount")
 	}
 	name, _, _ := strings.Cut(string(c.Method), "(")
-	to, amount := common.Address(c.To), big.NewInt(c.Amount)
+	to, amount := common.Address(c.To), c.Amount.ToBig()
 	switch c.Method {
 	case TransferFrom, ApproveFrom:
 		return tokenABI.Pack(name, common.Address(c.From), to, amount)

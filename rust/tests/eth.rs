@@ -1,3 +1,4 @@
+use alloy_primitives::U256;
 use chainlab::eth::{Address, Call, Method, Params, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
@@ -8,7 +9,7 @@ fn transactions_native() {
         method: Method::Native,
         token: [0; 20],
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: 1_000_000_000_000_000_000, // 1 ETH in wei
+        amount: U256::from(1_000_000_000_000_000_000u64), // 1 ETH in wei
     };
     let params = Params {
         nonce: 9,
@@ -25,7 +26,7 @@ fn transactions_transfer() {
         token: parse_address("0x0000000000000000000000000000000000000003")
             .expect("invalid contract"),
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = Params {
         nonce: 9,
@@ -42,7 +43,7 @@ fn transactions_approve() {
         token: parse_address("0x0000000000000000000000000000000000000003")
             .expect("invalid contract"),
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = Params {
         nonce: 9,
@@ -61,7 +62,7 @@ fn transactions_transfer_from() {
         token: parse_address("0x0000000000000000000000000000000000000003")
             .expect("invalid contract"),
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = Params {
         nonce: 9,
@@ -80,7 +81,7 @@ fn transactions_approve_from() {
         token: parse_address("0x0000000000000000000000000000000000000003")
             .expect("invalid contract"),
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = Params {
         nonce: 9,
@@ -109,7 +110,11 @@ fn check_transaction(call: Call, params: Params) {
     let changed = build(
         sender,
         Call {
-            amount: if call.amount == 1 { 2 } else { 1 },
+            amount: if call.amount == U256::from(1) {
+                U256::from(2)
+            } else {
+                U256::from(1)
+            },
             ..call
         },
     );
@@ -140,12 +145,12 @@ fn vectors() {
         method: Method::Transfer,
         token: address(3),
         to: address(2),
-        amount: 50,
+        amount: U256::from(50),
     };
     let fixed = [
         Call {
             method: Method::Native,
-            amount: 1_000_000_000_000_000_000,
+            amount: U256::from(1_000_000_000_000_000_000u64),
             ..token_call
         }, // 1 ETH in wei
         token_call,
@@ -182,7 +187,7 @@ fn external_signature() {
         method: Method::Native,
         token: [0; 20],
         to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: 1_000_000_000_000_000_000, // 1 ETH in wei
+        amount: U256::from(1_000_000_000_000_000_000u64), // 1 ETH in wei
     };
     let params = Params {
         nonce: 9,
@@ -221,7 +226,7 @@ fn contract_address() {
                 method: Method::Transfer,
                 token,
                 to: address(2),
-                amount: 50,
+                amount: U256::from(50),
             },
         )
         .unwrap();

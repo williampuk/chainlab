@@ -10,6 +10,7 @@ import (
 
 	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/holiman/uint256"
 )
 
 // Edit each subtest independently. Use T... Base58Check or 41-prefixed hex for addresses.
@@ -18,7 +19,7 @@ func TestTransactions(t *testing.T) {
 		call := Call{
 			Method: Native,
 			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: 1_000_000,                                            // 1 TRX in sun
+			Amount: uint256.NewInt(1_000_000),                            // 1 TRX in sun
 		}
 		params := shastaParams{
 			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -33,7 +34,7 @@ func TestTransactions(t *testing.T) {
 			Method: Transfer,
 			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
 			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: 50,                                                   // token base units
+			Amount: uint256.MustFromDecimal("50"),                        // token base units
 		}
 		params := shastaParams{
 			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -49,7 +50,7 @@ func TestTransactions(t *testing.T) {
 			Method: Approve,
 			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
 			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
-			Amount: 50,                                                   // token base units
+			Amount: uint256.MustFromDecimal("50"),                        // token base units
 		}
 		params := shastaParams{
 			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -66,7 +67,7 @@ func TestTransactions(t *testing.T) {
 			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
 			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
 			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: 50,                                                   // token base units
+			Amount: uint256.MustFromDecimal("50"),                        // token base units
 		}
 		params := shastaParams{
 			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -83,7 +84,7 @@ func TestTransactions(t *testing.T) {
 			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
 			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
 			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
-			Amount: 50,                                                   // token base units
+			Amount: uint256.MustFromDecimal("50"),                        // token base units
 		}
 		params := shastaParams{
 			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -150,9 +151,9 @@ func checkTransaction(t *testing.T, c Call, params shastaParams) {
 		t.Fatal("signature failed")
 	}
 	changed := c
-	changed.Amount = 1
-	if c.Amount == 1 {
-		changed.Amount = 2
+	changed.Amount = uint256.NewInt(1)
+	if c.Amount.CmpUint64(1) == 0 {
+		changed.Amount = uint256.NewInt(2)
 	}
 	other := params.build(t, owner, changed)
 	wrong := params.build(t, Address{19: 9}, c)
@@ -175,11 +176,11 @@ func TestVectors(t *testing.T) {
 	}
 	recipient := Address{19: 2}
 	vectors := []Call{
-		{Method: Native, To: recipient, Amount: 1_000_000}, // 1 TRX in sun
-		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
-		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
-		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
-		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: Native, To: recipient, Amount: uint256.NewInt(1_000_000)}, // 1 TRX in sun
+		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: uint256.NewInt(50)},
 	}
 
 	for i, c := range vectors {
@@ -201,7 +202,7 @@ func TestSignedVectors(t *testing.T) {
 		Native:   "813c64632183bda5babdb883d346c8a52cbd2314f0d46490ea7032ed1b77d2e8",
 		Transfer: "7cd8f3a3823e9b22dd40011b88c04448c3b2be7d0762593754b479892fb82b16",
 	} {
-		call := Call{Method: method, Token: Address{19: 3}, To: Address{19: 2}, Amount: 50}
+		call := Call{Method: method, Token: Address{19: 3}, To: Address{19: 2}, Amount: uint256.NewInt(50)}
 		tx, err := Build(Owner(key.PubKey()), call)
 		if err != nil {
 			t.Fatal(err)
@@ -226,7 +227,7 @@ func TestExternalSignature(t *testing.T) {
 	call := Call{
 		Method: Native,
 		To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-		Amount: 1_000_000,                                            // 1 TRX in sun
+		Amount: uint256.NewInt(1_000_000),                            // 1 TRX in sun
 	}
 	params := shastaParams{
 		blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -270,7 +271,7 @@ func TestContractAddress(t *testing.T) {
 		if err != nil || token != (Address{19: 5}) {
 			t.Fatalf("%s: %x %v", text, token, err)
 		}
-		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: 50})
+		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: uint256.NewInt(50)})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 
 	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -72,9 +73,6 @@ func BuildShastaWithLifetime(owner Address, c Call, blockID [32]byte, now, lifet
 }
 
 func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64) (*Transaction, error) {
-	if c.Amount <= 0 {
-		return nil, errors.New("expected positive base units")
-	}
 	raw := &core.TransactionRaw{
 		RefBlockBytes: ref, RefBlockHash: block, Timestamp: now, Expiration: expiration,
 	}
@@ -83,9 +81,13 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 	contract := &core.Transaction_Contract{}
 	value := object{"owner_address": x(tron(owner))}
 	if c.Method == Native {
+		if c.Amount == nil || c.Amount.IsZero() || c.Amount.CmpUint64(math.MaxInt64) > 0 {
+			return nil, errors.New("expected a positive TRX amount that fits in int64 sun")
+		}
+		amount := int64(c.Amount.Uint64())
 		contract.Type = core.Transaction_Contract_TransferContract
-		payload = &core.TransferContract{OwnerAddress: tron(owner), ToAddress: tron(c.To), Amount: c.Amount}
-		value["to_address"], value["amount"] = x(tron(c.To)), c.Amount
+		payload = &core.TransferContract{OwnerAddress: tron(owner), ToAddress: tron(c.To), Amount: amount}
+		value["to_address"], value["amount"] = x(tron(c.To)), amount
 	} else {
 		data, err := c.Calldata()
 		if err != nil {

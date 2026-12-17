@@ -66,24 +66,27 @@ func encode(owner Address, c Call, chain uint64, p Params) (*Transaction, error)
 	if p.GasPrice == 0 || p.GasLimit < 21_000 {
 		return nil, errors.New("expected positive gas price and at least 21000 gas")
 	}
-	if c.Amount <= 0 {
-		return nil, errors.New("expected positive base units")
-	}
-	to, value := c.To, uint64(c.Amount)
+	to := c.To
+	value := new(big.Int)
 	var data []byte
-	if c.Method != Native {
+	if c.Method == Native {
+		if c.Amount == nil || c.Amount.IsZero() {
+			return nil, errors.New("expected a positive ETH amount in wei")
+		}
+		value = c.Amount.ToBig()
+	} else {
+		// Token amounts live in calldata. The contract receives zero ETH.
+		to = c.Token
 		var err error
 		data, err = c.Calldata()
 		if err != nil {
 			return nil, err
 		}
-		// The contract receives the call. The recipient and token amount live inside data.
-		to, value = c.Token, 0
 	}
 	dest := common.Address(to)
 	legacy := &types.LegacyTx{
 		Nonce: p.Nonce, GasPrice: new(big.Int).SetUint64(p.GasPrice), Gas: p.GasLimit,
-		To: &dest, Value: new(big.Int).SetUint64(value), Data: data,
+		To: &dest, Value: value, Data: data,
 	}
 	signer := types.NewEIP155Signer(new(big.Int).SetUint64(chain))
 	tx := types.NewTx(legacy)

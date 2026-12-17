@@ -14,6 +14,7 @@ import (
 	"example.com/chainlab/eth"
 	"example.com/chainlab/tron"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/holiman/uint256"
 )
 
 func TestTestnets(t *testing.T) {
@@ -39,7 +40,7 @@ func sepoliaETH(t *testing.T) [32]byte {
 	call := eth.Call{
 		Method: eth.Native,
 		To:     eth.Address(bytes.Repeat([]byte{0x22}, 20)),
-		Amount: 1, // wei
+		Amount: uint256.NewInt(1), // wei
 	}
 	params := eth.Params{Nonce: 24, GasPrice: 1_015_644, GasLimit: 21_000}
 	applyLiveInputs(t, &params)
@@ -64,7 +65,7 @@ func shastaTRX(t *testing.T) [32]byte {
 	call := tron.Call{
 		Method: tron.Native,
 		To:     tron.Address(bytes.Repeat([]byte{0x22}, 20)),
-		Amount: 1, // sun
+		Amount: uint256.NewInt(1), // sun
 	}
 	input := shastaInput{
 		Block: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -107,7 +108,7 @@ func sepoliaERC20(t *testing.T) [32]byte {
 		Method: eth.Transfer,
 		Token:  eth.Address{19: 3}, // placeholder contract
 		To:     eth.Address(bytes.Repeat([]byte{0x22}, 20)),
-		Amount: 50, // token base units
+		Amount: uint256.MustFromDecimal("50"), // token base units
 	}
 	params := eth.Params{Nonce: 24, GasPrice: 1_015_644}
 	applyLiveInputs(t, &params)
@@ -131,7 +132,7 @@ func shastaTRC20(t *testing.T) [32]byte {
 		Method: tron.Transfer,
 		Token:  tron.Address{19: 3}, // placeholder contract
 		To:     tron.Address(bytes.Repeat([]byte{0x22}, 20)),
-		Amount: 50, // token base units
+		Amount: uint256.MustFromDecimal("50"), // token base units
 	}
 	input := shastaInput{
 		Block: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",

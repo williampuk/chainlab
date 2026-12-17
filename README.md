@@ -87,7 +87,18 @@ Look for `a9059cbb` at the start of the transfer call data. The contract appears
 | transferFrom | The signer spends from From using an existing allowance |
 | approveFrom | Custom example assuming approveFrom(address,address,uint256) with source, spender and amount. Check the deployed ABI before using it. |
 
-Token amounts use the token's decimals. These examples restrict all amounts to positive signed 64-bit integers, even though token contracts accept uint256. The parsers return 20-byte addresses for ABI arguments. The TRON builder adds the 41 prefix for protobuf fields.
+### Amounts in base units
+
+ERC-20 and TRC-20 transfers and approvals accept **0 through 2²⁵⁶ − 1**. Zero is useful for clearing an allowance. Enter a decimal integer in the individual test. For example, 100 tokens with 18 decimals is 100000000000000000000 base units.
+
+| Language | Amount field | Example for 100 tokens with 18 decimals | Maximum |
+| --- | --- | --- | --- |
+| Go | `Amount *uint256.Int` | `uint256.MustFromDecimal("100000000000000000000")` | `new(uint256.Int).SetAllOne()` |
+| Rust | `amount: U256` | `"100000000000000000000".parse().expect("token base units")` | `U256::MAX` |
+
+Go uses `github.com/holiman/uint256`. Use `uint256.FromDecimal` to handle parse errors outside test literals. Rust uses `alloy_primitives::U256`. Negative amounts and 2²⁵⁶ or larger are out of range. The builders require a positive native amount, up to 2²⁵⁶ − 1 wei for ETH and 2⁶³ − 1 sun for TRX.
+
+The address parsers return 20-byte addresses for ABI arguments. The TRON builder adds the 41 prefix for protobuf fields.
 
 ## Ethereum and ERC-20
 

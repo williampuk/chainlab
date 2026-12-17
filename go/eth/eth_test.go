@@ -8,6 +8,7 @@ import (
 
 	"example.com/chainlab/shared"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/holiman/uint256"
 )
 
 // Edit each subtest independently. Use 0x + 40 hex digits for addresses.
@@ -16,7 +17,7 @@ func TestTransactions(t *testing.T) {
 		call := Call{
 			Method: Native,
 			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: 1_000_000_000_000_000_000,                                    // 1 ETH in wei
+			Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
 		}
 		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
 		checkTransaction(t, call, params)
@@ -27,7 +28,7 @@ func TestTransactions(t *testing.T) {
 			Method: Transfer,
 			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
 			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: 50,                                                           // token base units
+			Amount: uint256.MustFromDecimal("50"),                                // token base units
 		}
 		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
 		checkTransaction(t, call, params)
@@ -38,7 +39,7 @@ func TestTransactions(t *testing.T) {
 			Method: Approve,
 			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
 			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-			Amount: 50,                                                           // token base units
+			Amount: uint256.MustFromDecimal("50"),                                // token base units
 		}
 		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
 		checkTransaction(t, call, params)
@@ -50,7 +51,7 @@ func TestTransactions(t *testing.T) {
 			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
 			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
 			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: 50,                                                           // token base units
+			Amount: uint256.MustFromDecimal("50"),                                // token base units
 		}
 		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
 		checkTransaction(t, call, params)
@@ -62,7 +63,7 @@ func TestTransactions(t *testing.T) {
 			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
 			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
 			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-			Amount: 50,                                                           // token base units
+			Amount: uint256.MustFromDecimal("50"),                                // token base units
 		}
 		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
 		checkTransaction(t, call, params)
@@ -109,9 +110,9 @@ func checkTransaction(t *testing.T, c Call, params Params) {
 		t.Fatal("signature failed")
 	}
 	changed := c
-	changed.Amount = 1
-	if c.Amount == 1 {
-		changed.Amount = 2
+	changed.Amount = uint256.NewInt(1)
+	if c.Amount.CmpUint64(1) == 0 {
+		changed.Amount = uint256.NewInt(2)
 	}
 	other := build(owner, changed)
 	wrong := build(Address{19: 9}, c)
@@ -133,11 +134,11 @@ func TestVectors(t *testing.T) {
 	}
 	recipient := Address{19: 2}
 	vectors := []Call{
-		{Method: Native, To: recipient, Amount: 1_000_000_000_000_000_000}, // 1 ETH in wei
-		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: 50},
-		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: 50},
-		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
-		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: 50},
+		{Method: Native, To: recipient, Amount: uint256.NewInt(1_000_000_000_000_000_000)}, // 1 ETH in wei
+		{Method: Transfer, Token: Address{19: 3}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: Approve, Token: Address{19: 3}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: TransferFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: uint256.NewInt(50)},
+		{Method: ApproveFrom, Token: Address{19: 3}, From: Address{19: 4}, To: recipient, Amount: uint256.NewInt(50)},
 	}
 
 	for i, c := range vectors {
@@ -163,7 +164,7 @@ func TestExternalSignature(t *testing.T) {
 	call := Call{
 		Method: Native,
 		To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-		Amount: 1_000_000_000_000_000_000,                                    // 1 ETH in wei
+		Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
 	}
 	params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
 
@@ -200,7 +201,7 @@ func TestExternalSignature(t *testing.T) {
 // Public test key and signed bytes from EIP-155.
 func TestEIP155(t *testing.T) {
 	key := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x46}, 32))
-	c := Call{Method: Native, Amount: 1_000_000_000_000_000_000}
+	c := Call{Method: Native, Amount: uint256.NewInt(1_000_000_000_000_000_000)}
 	c.To = Address(bytes.Repeat([]byte{0x35}, 20))
 	tx, err := build(Owner(key.PubKey()), c, 1)
 	if err != nil {
@@ -222,7 +223,7 @@ func TestContractAddress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: 50})
+		tx, err := Build(Address{19: 1}, Call{Method: Transfer, Token: token, To: Address{19: 2}, Amount: uint256.NewInt(50)})
 		if err != nil {
 			t.Fatal(err)
 		}

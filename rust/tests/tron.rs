@@ -1,3 +1,4 @@
+use alloy_primitives::U256;
 use chainlab::tron::{Address, Call, Method, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
@@ -8,7 +9,7 @@ fn transactions_native() {
         method: Method::Native,
         token: [0; 20],
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
-        amount: 1_000_000, // 1 TRX in sun
+        amount: U256::from(1_000_000), // 1 TRX in sun
     };
     let params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -25,7 +26,7 @@ fn transactions_transfer() {
         method: Method::Transfer,
         token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -42,7 +43,7 @@ fn transactions_approve() {
         method: Method::Approve,
         token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid spender"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -61,7 +62,7 @@ fn transactions_transfer_from() {
         ),
         token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -80,7 +81,7 @@ fn transactions_approve_from() {
         ),
         token: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg").expect("invalid contract"),
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid spender"),
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -139,7 +140,11 @@ fn check_transaction(call: Call, mut params: ShastaParams) {
     let changed = params.build(
         sender,
         Call {
-            amount: if call.amount == 1 { 2 } else { 1 },
+            amount: if call.amount == U256::from(1) {
+                U256::from(2)
+            } else {
+                U256::from(1)
+            },
             ..call
         },
     );
@@ -171,12 +176,12 @@ fn vectors() {
         method: Method::Transfer,
         token: address(3),
         to: address(2),
-        amount: 50,
+        amount: U256::from(50),
     };
     let fixed = [
         Call {
             method: Method::Native,
-            amount: 1_000_000,
+            amount: U256::from(1_000_000),
             ..token_call
         }, // 1 TRX in sun
         token_call,
@@ -220,7 +225,7 @@ fn signed_vectors() {
             method,
             token: address(3),
             to: address(2),
-            amount: 50,
+            amount: U256::from(50),
         };
         let tx = Transaction::build(sender, call).unwrap();
         let signed = tx.sign(&key).unwrap();
@@ -241,7 +246,7 @@ fn external_signature() {
         method: Method::Native,
         token: [0; 20],
         to: parse_address("T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH").expect("invalid recipient"),
-        amount: 1_000_000, // 1 TRX in sun
+        amount: U256::from(1_000_000), // 1 TRX in sun
     };
     let mut params = ShastaParams {
         block_id_hex: "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
@@ -284,7 +289,7 @@ fn contract_address() {
                 method: Method::Transfer,
                 token,
                 to: address(2),
-                amount: 50,
+                amount: U256::from(50),
             },
         )
         .unwrap();

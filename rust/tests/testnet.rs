@@ -1,5 +1,6 @@
 //! Run check_testnets.py to replace the saved inputs with live node responses.
 //! Each example uses the public EIP-155 test key. Never fund that account.
+use alloy_primitives::U256;
 use chainlab::{eth, tron};
 use secp256k1::{Secp256k1, SecretKey};
 use serde_json::Value;
@@ -38,7 +39,7 @@ fn sepolia_eth(live: &Value) -> String {
         method: eth::Method::Native,
         to: [0x22; 20],
         token: [0; 20],
-        amount: 1, // wei
+        amount: U256::from(1), // wei
     };
     let params = eth::Params {
         nonce: live["Nonce"].as_u64().unwrap_or(24),
@@ -69,7 +70,7 @@ fn shasta_trx(live: &Value) -> String {
         method: tron::Method::Native,
         to: [0x22; 20],
         token: [0; 20],
-        amount: 1, // sun
+        amount: U256::from(1), // sun
     };
     let id = live["Block"]
         .as_str()
@@ -98,7 +99,7 @@ fn sepolia_erc20(live: &Value) -> String {
         method: eth::Method::Transfer,
         token: eth::parse_address("0x0000000000000000000000000000000000000003").unwrap(),
         to: [0x22; 20],
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let params = eth::Params {
         nonce: live["Nonce"].as_u64().unwrap_or(24),
@@ -118,7 +119,7 @@ fn shasta_trc20(live: &Value) -> String {
         method: tron::Method::Transfer,
         token: tron::parse_address("410000000000000000000000000000000000000003").unwrap(),
         to: [0x22; 20],
-        amount: 50, // token base units
+        amount: "50".parse().expect("token base units"),
     };
     let id = live["Block"]
         .as_str()
@@ -149,7 +150,7 @@ fn shasta_trc20(live: &Value) -> String {
 }
 
 // Check each transfer against its own arguments, even when the two chains differ.
-fn assert_transfer_data(data: &Value, to: [u8; 20], amount: i64) {
+fn assert_transfer_data(data: &Value, to: [u8; 20], amount: U256) {
     assert_eq!(
         data,
         &format!("a9059cbb{:0>64}{amount:064x}", hex::encode(to))

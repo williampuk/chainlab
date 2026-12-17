@@ -89,19 +89,20 @@ impl Transaction {
         lifetime_ms: i64,
         fee: i64,
     ) -> Result<Self, &'static str> {
-        if call.amount <= 0 {
-            return Err("expected positive base units");
-        }
         let sender = tron(owner);
         let (contract, value) = if let Some(data) = call.calldata() {
             let token = tron(call.token);
             let value = json!({"owner_address":sender, "contract_address":token, "data":hex::encode(&data)});
             (trx::build_trigger_contract(&sender, &token, data), value)
         } else {
+            let amount = i64::try_from(call.amount)
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or("expected a positive TRX amount that fits in int64 sun")?;
             let to = tron(call.to);
-            let value = json!({"owner_address":sender, "to_address":to, "amount":call.amount});
+            let value = json!({"owner_address":sender, "to_address":to, "amount":amount});
             (
-                trx::build_transfer_contract(&sender, &to, &call.amount.to_string()),
+                trx::build_transfer_contract(&sender, &to, &amount.to_string()),
                 value,
             )
         };

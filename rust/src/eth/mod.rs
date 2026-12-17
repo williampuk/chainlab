@@ -72,13 +72,11 @@ impl Transaction {
         if params.gas_price == 0 || params.gas_limit < 21_000 {
             return Err("expected positive gas price and at least 21000 gas");
         }
-        if call.amount <= 0 {
-            return Err("expected positive base units");
-        }
         // A token call sends zero ETH to the contract. Its data names the recipient and amount.
         let (to, value, data) = match call.calldata() {
-            Some(data) => (call.token, 0, data),
-            None => (call.to, call.amount as u64, vec![]),
+            Some(data) => (call.token, U256::ZERO, data),
+            None if call.amount.is_zero() => return Err("expected a positive ETH amount in wei"),
+            None => (call.to, call.amount, vec![]),
         };
         let tx = TxLegacy {
             chain_id: Some(chain),
@@ -86,7 +84,7 @@ impl Transaction {
             gas_price: params.gas_price.into(),
             gas_limit: params.gas_limit,
             to: TxKind::Call(to.into()),
-            value: U256::from(value),
+            value,
             input: data.into(),
         };
         let mut result = Self {
@@ -153,7 +151,7 @@ fn eip155() {
         method: Method::Native,
         to: [0x35; 20],
         token: [0; 20],
-        amount: 1_000_000_000_000_000_000,
+        amount: U256::from(1_000_000_000_000_000_000u64),
     };
     let tx = Transaction::on_chain(sender, call, 1).unwrap();
     assert_eq!(
