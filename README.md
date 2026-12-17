@@ -55,23 +55,32 @@ Use the Go and Rust tests as editable utilities for building and inspecting real
 (cd rust && cargo test --locked -- --nocapture)
 ```
 
-### Edit one transaction
+### Add transactions to the table
 
-Each Go subtest in `TestTransactions` and each Rust `transactions_*` test has its own `call` and `params`. Edit only the example you want to run. Repeated values are intentional. The other methods, external signing examples and fixed vectors use their own inputs.
+Each chain has one table-driven test in each language. Open `TestTransactions` in Go or `transactions` in Rust. Copy a row in `cases`, give it a distinct name such as `transferLarge`, and edit its `call` and `params`. You can repeat the same method with different inputs. Each row produces a separate signed transaction with its own key. External signing and fixed vectors keep separate inputs.
 
 | Network | Go | Rust | Accepted address |
 | --- | --- | --- | --- |
 | Shasta TRX and TRC-20 | [Go TRON](go/tron/tron_test.go) | [Rust TRON](rust/tests/tron.rs) | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
 | Sepolia ETH and ERC-20 | [Go ETH](go/eth/eth_test.go) | [Rust ETH](rust/tests/eth.rs) | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
 
-For a token transfer, edit `Token`, `To` and `Amount` in Go or `token`, `to` and `amount` in Rust. Replace the placeholder contract and recipient and enter the amount in token base units. To run just that transfer, use the matching command from the repository root.
+Run every row in both tables from the repository root.
 
 ```sh
-(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer[(]' ./tron)
-(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer[(]' ./eth)
-(cd rust && cargo test --locked --test tron transactions_transfer -- --exact --nocapture)
-(cd rust && cargo test --locked --test eth transactions_transfer -- --exact --nocapture)
+(cd go && go test -count=1 -v -run '^TestTransactions$' ./eth ./tron)
+(cd rust && cargo test --locked --test eth --test tron transactions -- --exact --nocapture)
 ```
+
+For a token transfer, edit `Token`, `To` and `Amount` in Go or `token`, `to` and `amount` in Rust. Replace the placeholder contract and recipient and enter the amount in token base units. To build only the row named `transfer`, use Go’s subtest filter or set `CHAINLAB_CASE` for Rust.
+
+```sh
+(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer$' ./tron)
+(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer$' ./eth)
+(cd rust && CHAINLAB_CASE=transfer cargo test --locked --test tron transactions -- --exact --nocapture)
+(cd rust && CHAINLAB_CASE=transfer cargo test --locked --test eth transactions -- --exact --nocapture)
+```
+
+Both languages parse the addresses and amounts when creating the table, before filtering rows. Keep those fields valid in every row.
 
 Look for `a9059cbb` at the start of the transfer call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data.
 
@@ -121,7 +130,7 @@ The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with S
 Open `TestExternalSignature` in [Go TRON](go/tron/tron_test.go) or [Go ETH](go/eth/eth_test.go), or `external_signature` in [Rust TRON](rust/tests/tron.rs) or [Rust ETH](rust/tests/eth.rs).
 
 1. Set Go `publicKey` or Rust `public_key` to your secp256k1 public key. Paste the Base64 DER string directly (for example, `MFYwEAYH…`), without PEM headers. Line breaks and omitted trailing padding are accepted. You can also paste hex (optional `0x`) or use `"@/absolute/path/signer.der"` or `"@/absolute/path/signer.sec"` for binary files. Both accept DER SubjectPublicKeyInfo and raw SEC1 points (33-byte compressed or 65-byte uncompressed). Leave it empty to use the owner address instead. Keep private keys with your signer.
-2. Edit the external signature test’s own `call` and `params`. It starts with a native transfer. To sign a token call, copy both blocks from the corresponding local test into the external signature test, keeping your own signer settings. Run the matching command.
+2. Edit the external signature test’s own `call` and `params`. It starts with a native transfer. To sign a token call, copy the `call` and `params` values from the desired table row into the external signature test, keeping your own signer settings. Run the matching command.
 
 ```sh
 (cd go && go test -count=1 -v -run TestExternalSignature ./tron)

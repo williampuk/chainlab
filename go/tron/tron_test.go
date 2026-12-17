@@ -13,87 +13,95 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// Edit each subtest independently. Use T... Base58Check or 41-prefixed hex for addresses.
+// Copy a row to add another transaction, including another call to the same method.
+// Use T... Base58Check or 41-prefixed hex for addresses.
 func TestTransactions(t *testing.T) {
-	t.Run(string(Native), func(t *testing.T) {
-		call := Call{
-			Method: Native,
-			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: uint256.NewInt(1_000_000),                            // 1 TRX in sun
-		}
-		params := shastaParams{
-			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
-			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
-			lifetimeMS:  60_000,            // ms until expiration
-		}
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(Transfer), func(t *testing.T) {
-		call := Call{
-			Method: Transfer,
-			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
-			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: uint256.MustFromDecimal("50"),                        // token base units
-		}
-		params := shastaParams{
-			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
-			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
-			lifetimeMS:  60_000,            // ms until expiration
-			feeLimitSun: 100_000_000,
-		}
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(Approve), func(t *testing.T) {
-		call := Call{
-			Method: Approve,
-			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
-			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
-			Amount: uint256.MustFromDecimal("50"),                        // token base units
-		}
-		params := shastaParams{
-			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
-			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
-			lifetimeMS:  60_000,            // ms until expiration
-			feeLimitSun: 100_000_000,
-		}
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(TransferFrom), func(t *testing.T) {
-		call := Call{
-			Method: TransferFrom,
-			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
-			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
-			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
-			Amount: uint256.MustFromDecimal("50"),                        // token base units
-		}
-		params := shastaParams{
-			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
-			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
-			lifetimeMS:  60_000,            // ms until expiration
-			feeLimitSun: 100_000_000,
-		}
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(ApproveFrom), func(t *testing.T) {
-		call := Call{
-			Method: ApproveFrom,
-			Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
-			From:   mustAddress(t, "410000000000000000000000000000000000000004"),
-			To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
-			Amount: uint256.MustFromDecimal("50"),                        // token base units
-		}
-		params := shastaParams{
-			blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
-			timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
-			lifetimeMS:  60_000,            // ms until expiration
-			feeLimitSun: 100_000_000,
-		}
-		checkTransaction(t, call, params)
-	})
+	cases := []struct {
+		name   string
+		call   Call
+		params shastaParams
+	}{
+		{
+			name: "native",
+			call: Call{
+				Method: Native,
+				To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+				Amount: uint256.NewInt(1_000_000),                            // 1 TRX in sun
+			},
+			params: shastaParams{
+				blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+				timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+				lifetimeMS:  60_000,            // ms until expiration
+			},
+		},
+		{
+			name: "transfer",
+			call: Call{
+				Method: Transfer,
+				Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+				To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+				Amount: uint256.MustFromDecimal("50"),                        // token base units
+			},
+			params: shastaParams{
+				blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+				timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+				lifetimeMS:  60_000,            // ms until expiration
+				feeLimitSun: 100_000_000,
+			},
+		},
+		{
+			name: "approve",
+			call: Call{
+				Method: Approve,
+				Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+				To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
+				Amount: uint256.MustFromDecimal("50"),                        // token base units
+			},
+			params: shastaParams{
+				blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+				timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+				lifetimeMS:  60_000,            // ms until expiration
+				feeLimitSun: 100_000_000,
+			},
+		},
+		{
+			name: "transferFrom",
+			call: Call{
+				Method: TransferFrom,
+				Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+				From:   mustAddress(t, "410000000000000000000000000000000000000004"),
+				To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient
+				Amount: uint256.MustFromDecimal("50"),                        // token base units
+			},
+			params: shastaParams{
+				blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+				timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+				lifetimeMS:  60_000,            // ms until expiration
+				feeLimitSun: 100_000_000,
+			},
+		},
+		{
+			name: "approveFrom",
+			call: Call{
+				Method: ApproveFrom,
+				Token:  mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKawPyGg"),
+				From:   mustAddress(t, "410000000000000000000000000000000000000004"),
+				To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // spender
+				Amount: uint256.MustFromDecimal("50"),                        // token base units
+			},
+			params: shastaParams{
+				blockIDHex:  "00000000043abff231f2e61d004ced4dbfae46827ffbc173d814f26871852565",
+				timestampMS: 1_797_221_454_000, // Unix ms, 0 for now
+				lifetimeMS:  60_000,            // ms until expiration
+				feeLimitSun: 100_000_000,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTransaction(t, tc.call, tc.params)
+		})
+	}
 }
 
 func mustAddress(t *testing.T, text string) Address {
@@ -223,7 +231,7 @@ func TestExternalSignature(t *testing.T) {
 	const publicKey = ""
 	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
 	const signatureHex = ""                                     // R || S || recovery ID
-	// Copy the call and params from another subtest to sign that example.
+	// Copy the Call and params values from a TestTransactions row to sign that example.
 	call := Call{
 		Method: Native,
 		To:     mustAddress(t, "T9yD14Nj9j7xAB4dbGeiX9h8unkKT76qbH"), // recipient

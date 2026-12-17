@@ -2,93 +2,115 @@ use alloy_primitives::U256;
 use chainlab::eth::{Address, Call, Method, Params, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
 
-// Edit each test independently. Use 0x + 40 hex digits for addresses.
+// Copy a row to add another transaction, including another call to the same method.
+// Use 0x + 40 hex digits for addresses.
 #[test]
-fn transactions_native() {
-    let call = Call {
-        method: Method::Native,
-        token: [0; 20],
-        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: U256::from(1_000_000_000_000_000_000u64), // 1 ETH in wei
-    };
-    let params = Params {
-        nonce: 9,
-        gas_price: 20_000_000_000, // wei per gas
-        gas_limit: 21_000,
-    };
-    check_transaction(call, params);
-}
+fn transactions() {
+    struct Case {
+        name: &'static str,
+        call: Call,
+        params: Params,
+    }
 
-#[test]
-fn transactions_transfer() {
-    let call = Call {
-        method: Method::Transfer,
-        token: parse_address("0x0000000000000000000000000000000000000003")
-            .expect("invalid contract"),
-        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: "50".parse().expect("token base units"),
-    };
-    let params = Params {
-        nonce: 9,
-        gas_price: 20_000_000_000, // wei per gas
-        gas_limit: 100_000,
-    };
-    check_transaction(call, params);
-}
+    let cases = [
+        Case {
+            name: "native",
+            call: Call {
+                method: Method::Native,
+                token: [0; 20],
+                to: parse_address("0x0000000000000000000000000000000000000002")
+                    .expect("invalid recipient"),
+                amount: U256::from(1_000_000_000_000_000_000u64), // 1 ETH in wei
+            },
+            params: Params {
+                nonce: 9,
+                gas_price: 20_000_000_000, // wei per gas
+                gas_limit: 21_000,
+            },
+        },
+        Case {
+            name: "transfer",
+            call: Call {
+                method: Method::Transfer,
+                token: parse_address("0x0000000000000000000000000000000000000003")
+                    .expect("invalid contract"),
+                to: parse_address("0x0000000000000000000000000000000000000002")
+                    .expect("invalid recipient"),
+                amount: "50".parse().expect("token base units"),
+            },
+            params: Params {
+                nonce: 9,
+                gas_price: 20_000_000_000, // wei per gas
+                gas_limit: 100_000,
+            },
+        },
+        Case {
+            name: "approve",
+            call: Call {
+                method: Method::Approve,
+                token: parse_address("0x0000000000000000000000000000000000000003")
+                    .expect("invalid contract"),
+                to: parse_address("0x0000000000000000000000000000000000000002")
+                    .expect("invalid spender"),
+                amount: "50".parse().expect("token base units"),
+            },
+            params: Params {
+                nonce: 9,
+                gas_price: 20_000_000_000, // wei per gas
+                gas_limit: 100_000,
+            },
+        },
+        Case {
+            name: "transferFrom",
+            call: Call {
+                method: Method::TransferFrom(
+                    parse_address("0x0000000000000000000000000000000000000004")
+                        .expect("invalid source"),
+                ),
+                token: parse_address("0x0000000000000000000000000000000000000003")
+                    .expect("invalid contract"),
+                to: parse_address("0x0000000000000000000000000000000000000002")
+                    .expect("invalid recipient"),
+                amount: "50".parse().expect("token base units"),
+            },
+            params: Params {
+                nonce: 9,
+                gas_price: 20_000_000_000, // wei per gas
+                gas_limit: 100_000,
+            },
+        },
+        Case {
+            name: "approveFrom",
+            call: Call {
+                method: Method::ApproveFrom(
+                    parse_address("0x0000000000000000000000000000000000000004")
+                        .expect("invalid source"),
+                ),
+                token: parse_address("0x0000000000000000000000000000000000000003")
+                    .expect("invalid contract"),
+                to: parse_address("0x0000000000000000000000000000000000000002")
+                    .expect("invalid spender"),
+                amount: "50".parse().expect("token base units"),
+            },
+            params: Params {
+                nonce: 9,
+                gas_price: 20_000_000_000, // wei per gas
+                gas_limit: 100_000,
+            },
+        },
+    ];
 
-#[test]
-fn transactions_approve() {
-    let call = Call {
-        method: Method::Approve,
-        token: parse_address("0x0000000000000000000000000000000000000003")
-            .expect("invalid contract"),
-        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
-        amount: "50".parse().expect("token base units"),
-    };
-    let params = Params {
-        nonce: 9,
-        gas_price: 20_000_000_000, // wei per gas
-        gas_limit: 100_000,
-    };
-    check_transaction(call, params);
-}
-
-#[test]
-fn transactions_transfer_from() {
-    let call = Call {
-        method: Method::TransferFrom(
-            parse_address("0x0000000000000000000000000000000000000004").expect("invalid source"),
-        ),
-        token: parse_address("0x0000000000000000000000000000000000000003")
-            .expect("invalid contract"),
-        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid recipient"),
-        amount: "50".parse().expect("token base units"),
-    };
-    let params = Params {
-        nonce: 9,
-        gas_price: 20_000_000_000, // wei per gas
-        gas_limit: 100_000,
-    };
-    check_transaction(call, params);
-}
-
-#[test]
-fn transactions_approve_from() {
-    let call = Call {
-        method: Method::ApproveFrom(
-            parse_address("0x0000000000000000000000000000000000000004").expect("invalid source"),
-        ),
-        token: parse_address("0x0000000000000000000000000000000000000003")
-            .expect("invalid contract"),
-        to: parse_address("0x0000000000000000000000000000000000000002").expect("invalid spender"),
-        amount: "50".parse().expect("token base units"),
-    };
-    let params = Params {
-        nonce: 9,
-        gas_price: 20_000_000_000, // wei per gas
-        gas_limit: 100_000,
-    };
-    check_transaction(call, params);
+    let selected = std::env::var("CHAINLAB_CASE").ok();
+    let mut ran = false;
+    for case in cases {
+        if selected.as_deref().is_some_and(|name| name != case.name) {
+            continue;
+        }
+        println!("case={}", case.name);
+        check_transaction(case.call, case.params);
+        ran = true;
+    }
+    assert!(ran, "no transaction matched CHAINLAB_CASE={selected:?}");
 }
 
 fn check_transaction(call: Call, params: Params) {
@@ -182,7 +204,7 @@ fn external_signature() {
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
     let signature_hex = std::env::var("ETH_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
-    // Copy the call and params from another test to sign that example.
+    // Copy the call and params values from a transactions row to sign that example.
     let call = Call {
         method: Method::Native,
         token: [0; 20],

@@ -11,63 +11,71 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// Edit each subtest independently. Use 0x + 40 hex digits for addresses.
+// Copy a row to add another transaction, including another call to the same method.
+// Use 0x + 40 hex digits for addresses.
 func TestTransactions(t *testing.T) {
-	t.Run(string(Native), func(t *testing.T) {
-		call := Call{
-			Method: Native,
-			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
-		}
-		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(Transfer), func(t *testing.T) {
-		call := Call{
-			Method: Transfer,
-			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: uint256.MustFromDecimal("50"),                                // token base units
-		}
-		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(Approve), func(t *testing.T) {
-		call := Call{
-			Method: Approve,
-			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-			Amount: uint256.MustFromDecimal("50"),                                // token base units
-		}
-		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(TransferFrom), func(t *testing.T) {
-		call := Call{
-			Method: TransferFrom,
-			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
-			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-			Amount: uint256.MustFromDecimal("50"),                                // token base units
-		}
-		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
-		checkTransaction(t, call, params)
-	})
-
-	t.Run(string(ApproveFrom), func(t *testing.T) {
-		call := Call{
-			Method: ApproveFrom,
-			Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-			From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
-			To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-			Amount: uint256.MustFromDecimal("50"),                                // token base units
-		}
-		params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000} // gas price in wei
-		checkTransaction(t, call, params)
-	})
+	cases := []struct {
+		name   string
+		call   Call
+		params Params
+	}{
+		{
+			name: "native",
+			call: Call{
+				Method: Native,
+				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+				Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
+			},
+			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000}, // gas price in wei
+		},
+		{
+			name: "transfer",
+			call: Call{
+				Method: Transfer,
+				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+				Amount: uint256.MustFromDecimal("50"),                                // token base units
+			},
+			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
+		},
+		{
+			name: "approve",
+			call: Call{
+				Method: Approve,
+				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
+				Amount: uint256.MustFromDecimal("50"),                                // token base units
+			},
+			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
+		},
+		{
+			name: "transferFrom",
+			call: Call{
+				Method: TransferFrom,
+				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+				From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
+				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
+				Amount: uint256.MustFromDecimal("50"),                                // token base units
+			},
+			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
+		},
+		{
+			name: "approveFrom",
+			call: Call{
+				Method: ApproveFrom,
+				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
+				From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
+				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
+				Amount: uint256.MustFromDecimal("50"),                                // token base units
+			},
+			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTransaction(t, tc.call, tc.params)
+		})
+	}
 }
 
 func mustAddress(t *testing.T, text string) Address {
@@ -160,7 +168,7 @@ func TestExternalSignature(t *testing.T) {
 	const publicKey = ""
 	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
 	const signatureHex = ""                                     // R || S || recovery ID
-	// Copy the call and params from another subtest to sign that example.
+	// Copy the Call and params values from a TestTransactions row to sign that example.
 	call := Call{
 		Method: Native,
 		To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
