@@ -11,114 +11,24 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// Copy a row to add another transaction, including another call to the same method.
-// Use 0x + 40 hex digits for addresses.
-func TestTransactions(t *testing.T) {
-	cases := []struct {
-		name   string
-		call   Call
-		params Params
-	}{
-		{
-			name: "native",
-			call: Call{
-				Method: Native,
-				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-				Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
-			},
-			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000}, // gas price in wei
-		},
-		{
-			name: "transfer",
-			call: Call{
-				Method: Transfer,
-				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-				Amount: uint256.MustFromDecimal("50"),                                // token base units
-			},
-			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
-		},
-		{
-			name: "approve",
-			call: Call{
-				Method: Approve,
-				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-				Amount: uint256.MustFromDecimal("50"),                                // token base units
-			},
-			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
-		},
-		{
-			name: "transferFrom",
-			call: Call{
-				Method: TransferFrom,
-				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-				From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
-				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-				Amount: uint256.MustFromDecimal("50"),                                // token base units
-			},
-			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
-		},
-		{
-			name: "approveFrom",
-			call: Call{
-				Method: ApproveFrom,
-				Token:  mustAddress(t, "0x0000000000000000000000000000000000000003"),
-				From:   mustAddress(t, "0x0000000000000000000000000000000000000004"),
-				To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // spender
-				Amount: uint256.MustFromDecimal("50"),                                // token base units
-			},
-			params: Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			checkTransaction(t, tc.call, tc.params)
-		})
-	}
-}
-
-func mustAddress(t *testing.T, text string) Address {
+func checkTransaction(t *testing.T, c Call) {
 	t.Helper()
-	addr, err := ParseAddress(text)
-	if err != nil {
-		t.Fatalf("invalid address %q: %v", text, err)
-	}
-	return addr
-}
-
-func logSigningInput(t *testing.T, tx *Transaction) {
-	t.Helper()
-	// Before signing, Bytes is the EIP-155 RLP payload.
-	if [32]byte(shared.Keccak(tx.Bytes)) != tx.Hash {
-		t.Fatal("EIP-155 signing payload does not match digest")
-	}
-	t.Logf("raw_to_sign_hex=%x\nhash_algorithm=Keccak-256\nhash=%x", tx.Bytes, tx.Hash)
-}
-
-func checkTransaction(t *testing.T, c Call, params Params) {
-	t.Helper()
-	key, err := secp.GeneratePrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	key := secp.PrivKeyFromBytes(bytes.Repeat([]byte{0x46}, 32))
 	defer key.Zero()
 	owner := Owner(key.PubKey())
 	build := func(sender Address, call Call) *Transaction {
 		t.Helper()
-		tx, err := BuildSepolia(sender, call, params)
+		tx, err := Build(sender, call)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return tx
 	}
 	tx := build(owner, c)
-	logSigningInput(t, tx)
 	signed, err := tx.Sign(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("signed=%s\nbytes=%x", signed.JSON, signed.Bytes)
 	var view struct{ Signature string }
 	if err = json.Unmarshal(signed.JSON, &view); err != nil {
 		t.Fatal(err)
@@ -160,6 +70,7 @@ func TestVectors(t *testing.T) {
 	}
 
 	for i, c := range vectors {
+		checkTransaction(t, c)
 		tx, err := Build(Address{19: 1}, c)
 		if err != nil {
 			t.Fatal(err)
@@ -171,51 +82,6 @@ func TestVectors(t *testing.T) {
 			t.Errorf("%s: unexpected hash %x", c.Method, tx.Hash)
 		}
 	}
-}
-
-func TestExternalSignature(t *testing.T) {
-	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
-	const publicKey = ""
-	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
-	// Fill only one signature field. Leave both empty to print the raw signing input and digest.
-	const signatureHex = "" // R || S || recovery ID
-	const signatureDER = "" // Base64, hex or "@/absolute/path/signature.der"
-	// Copy the Call and params values from a TestTransactions row to sign that example.
-	call := Call{
-		Method: Native,
-		To:     mustAddress(t, "0x0000000000000000000000000000000000000002"), // recipient
-		Amount: uint256.NewInt(1_000_000_000_000_000_000),                    // 1 ETH in wei
-	}
-	params := Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 21_000} // gas price in wei
-
-	var sender Address
-	var err error
-	if publicKey != "" {
-		sender, err = shared.LoadOwner(publicKey)
-	} else {
-		sender, err = ParseAddress(ownerHex)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := BuildSepolia(sender, call, params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("owner=%x unsigned=%s", sender, tx.JSON)
-	logSigningInput(t, tx)
-	if signatureHex == "" && signatureDER == "" {
-		t.Skip("placeholder signature")
-	}
-	sig, err := shared.LoadSignature(sender, tx.Hash, signatureHex, signatureDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signed, err := tx.WithSignature(sig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("signed=%s\nbytes=%x", signed.JSON, signed.Bytes)
 }
 
 // Public test key and signed bytes from EIP-155.

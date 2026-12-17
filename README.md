@@ -46,43 +46,38 @@ Sepolia's nonce is the sender's transaction sequence number. Two transactions us
 
 For a real testnet submission, check balances, contract address, token decimals and allowances first. Local signature verification cannot establish that a node will accept the transaction or a contract will succeed. See the [Ethereum RPC reference](https://ethereum.org/developers/docs/apis/json-rpc/) and [TRON transaction guide](https://developers.tron.network/docs/transaction).
 
-## Offline signing
+## Transaction utility
 
-Use the Go and Rust tests as editable utilities for building and inspecting real transaction data. They start with saved example inputs and never broadcast. Run either test suite from the repository root. Each prints the raw signing input in hex, the hash algorithm, the signing digest, signed JSON and full signed transaction in hex. Each local signing case generates its own fresh secp256k1 key in memory.
+Edit the table in [Go `TestTransactions`](go/transactions/transactions_test.go) or [Rust `transactions`](rust/tests/transactions.rs). Copy a row, give it a unique name and set its signer, call, network parameters, signature and broadcast flag. Each row is independent. The native examples use external signers and the token examples use two reproducible keypairs. The regression vectors and `check_testnets.py` are separate.
 
-```sh
-(cd go && go test -count=1 -v ./...)
-(cd rust && cargo test --locked -- --nocapture)
-```
-
-### Add transactions to the table
-
-Each chain has one table-driven test in each language. Open `TestTransactions` in Go or `transactions` in Rust. Copy a row in `cases`, give it a distinct name such as `transferLarge`, and edit its `call` and `params`. You can repeat the same method with different inputs. Each row produces a separate signed transaction with its own key. External signing and fixed vectors keep separate inputs.
-
-| Network | Go | Rust | Accepted address |
-| --- | --- | --- | --- |
-| Shasta TRX and TRC-20 | [Go TRON](go/tron/tron_test.go) | [Rust TRON](rust/tests/tron.rs) | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
-| Sepolia ETH and ERC-20 | [Go ETH](go/eth/eth_test.go) | [Rust ETH](rust/tests/eth.rs) | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
-
-Run every row in both tables from the repository root.
+Run a single example from the repository root. With the checked-in settings these commands only print the signing input.
 
 ```sh
-(cd go && go test -count=1 -v -run '^TestTransactions$' ./eth ./tron)
-(cd rust && cargo test --locked --test eth --test tron transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=tron-native go test -count=1 -v -run '^TestTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=tron-native cargo test --locked --test transactions transactions -- --exact --nocapture)
 ```
 
-For a token transfer, edit `Token`, `To` and `Amount` in Go or `token`, `to` and `amount` in Rust. Replace the placeholder contract and recipient and enter the amount in token base units. To build only the row named `transfer`, use Go’s subtest filter or set `CHAINLAB_CASE` for Rust.
+Replace `tron-native` with `eth-native`, `eth-transfer`, `tron-approve` or another row name. Omit `CHAINLAB_CASE` to inspect all rows offline. Address and amount literals are parsed when constructing the table, so keep them valid in every row.
 
-```sh
-(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer$' ./tron)
-(cd go && go test -count=1 -v -run '^TestTransactions$/^transfer$' ./eth)
-(cd rust && CHAINLAB_CASE=transfer cargo test --locked --test tron transactions -- --exact --nocapture)
-(cd rust && CHAINLAB_CASE=transfer cargo test --locked --test eth transactions -- --exact --nocapture)
-```
+| Action | Go row | Rust row |
+| --- | --- | --- |
+| Use a public key or fallback owner address | `signer: signer{publicKey: "", owner: "..."}` | `signer: Signer::External { public_key: "", owner: "..." }` |
+| Choose a public fixture | `signer: signer{fixture: alice}` or `bob` | `signer: Signer::Fixture(ALICE)` or `BOB` |
+| Print only, with either signer | `signature: signature{}` | `signature: Signature::None` |
+| Generate and verify a signature with the chosen fixture | `signature: signature{signWithFixture: true}` | `signature: Signature::SignWithFixture` |
+| Verify supplied DER | `signature: signature{der: "..."}` | `signature: Signature::Der("...".into())` |
+| Verify supplied recoverable hex | `signature: signature{hex: "..."}` | `signature: Signature::Hex("...".into())` |
 
-Both languages parse the addresses and amounts when creating the table, before filtering rows. Keep those fields valid in every row.
+**Never fund the public fixture accounts.** Both languages derive identical keypairs for Alice and Bob. Leave private keys with your own signer for real transactions.
 
-Look for `a9059cbb` at the start of the transfer call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data.
+### Transaction details
+
+| Network | Parameters | Accepted address |
+| --- | --- | --- |
+| Shasta TRX and TRC-20 | Go `shastaParams`, Rust `Params::Shasta` | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
+| Sepolia ETH and ERC-20 | Go `eth.Params`, Rust `Params::Sepolia(eth::Params { … })` | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
+
+For token transfers, edit the contract, recipient and amount in the row’s `Call`. Look for `a9059cbb` at the start of the transfer call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data.
 
 **Shasta inputs** — Set `blockIDHex` (Go) or `block_id_hex` (Rust) to the full 64 hex digits of the Shasta block ID without `0x`. Set `timestampMS` or `timestamp_ms` to Unix milliseconds, or use `0` to read the clock once for that case. Set `lifetimeMS` or `lifetime_ms` to the milliseconds until expiration (default 60,000). Token calls also need a positive `feeLimitSun` or `fee_limit_sun`. Updating the clock does not refresh the block ID.
 
@@ -111,9 +106,9 @@ The address parsers return 20-byte addresses for ABI arguments. The TRON builder
 
 ## Ethereum and ERC-20
 
-Edit the [Go cases](go/eth/eth_test.go) or [Rust cases](rust/tests/eth.rs). Use `eth.Build` or `eth::Transaction::build` with an owner and call. Native transfers send wei to the recipient. Token calls send zero ETH to the contract and encode the arguments in calldata. The [ERC-20 standard](https://eips.ethereum.org/EIPS/eip-20) covers transfer, approve and transferFrom. Only use approveFrom with a contract that implements that extension.
+Use `eth.Build` or `eth::Transaction::build` with an owner and call. Native transfers send wei to the recipient. Token calls send zero ETH to the contract and encode the arguments in calldata. The [ERC-20 standard](https://eips.ethereum.org/EIPS/eip-20) covers transfer, approve and transferFrom. Only use approveFrom with a contract that implements that extension.
 
-The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with Sepolia chain ID 11155111, nonce 9, gas price 20 gwei and gas limits of 21,000 for ETH or 100,000 for tokens. Use disposable test keys. The fixtures do not query network state or broadcast transactions.
+The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with Sepolia chain ID 11155111, nonce 9, gas price 20 gwei and gas limits of 21,000 for ETH or 100,000 for tokens. The utility uses the supplied network parameters and runs offline by default.
 
 - Unsigned bytes are the EIP-155 RLP signing payload. Its Keccak-256 digest is `Hash` in Go and `hash` in Rust. The owner is checked during recovery and is absent from the payload.
 - Use the same signing and verification methods as TRON below. Supply low-S signatures with recovery byte 00 or 01. The builder computes the chain-specific v.
@@ -127,36 +122,19 @@ The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with S
 
 ## Try an external signer
 
-Open `TestExternalSignature` in [Go TRON](go/tron/tron_test.go) or [Go ETH](go/eth/eth_test.go), or `external_signature` in [Rust TRON](rust/tests/tron.rs) or [Rust ETH](rust/tests/eth.rs).
+1. Start with `eth-native` or `tron-native` and keep `broadcast: false`. Set `publicKey` or `public_key` to a secp256k1 public key in DER SubjectPublicKeyInfo or SEC1 format (33-byte compressed or 65-byte uncompressed). Supply Base64 without PEM headers, hex with optional `0x`, or a binary file such as `@/absolute/path/signer.der`. Leave the key empty to use the row’s `owner` address.
+2. Edit the call and parameters in that same row. Leave the signature empty and run the single-row command above. Check the owner, unsigned JSON and signing input. Freeze all inputs for the next run. On TRON, if you used time zero, paste the printed `timestamp_ms` back into the row before signing.
+3. If your signer hashes internally, decode `raw_to_sign_hex` to bytes and sign them with the printed `hash_algorithm` and no message prefix. ETH uses Keccak-256 over unsigned EIP-155 RLP. TRON uses SHA-256 over the inner protobuf `raw_data`. A SHA-256-only signer cannot hash the ETH payload correctly. If your signer takes a digest, use the 32 bytes in `hash` with hashing disabled.
+4. Set one signature input and rerun the same row. A valid signature prints `signature_verified=true`, the signed JSON and the complete signed wire transaction in `bytes`. A mismatch stops before submission.
 
-1. Set Go `publicKey` or Rust `public_key` to your secp256k1 public key. Paste the Base64 DER string directly (for example, `MFYwEAYH…`), without PEM headers. Line breaks and omitted trailing padding are accepted. You can also paste hex (optional `0x`) or use `"@/absolute/path/signer.der"` or `"@/absolute/path/signer.sec"` for binary files. Both accept DER SubjectPublicKeyInfo and raw SEC1 points (33-byte compressed or 65-byte uncompressed). Leave it empty to use the owner address instead. Keep private keys with your signer.
-2. Edit the external signature test’s own `call` and `params`. It starts with a native transfer. To sign a token call, copy the `call` and `params` values from the desired table row into the external signature test, keeping your own signer settings. Run the matching command.
+The Rust native rows use `Signature::Env` to read `ETH_SIGNATURE` or `ETH_SIGNATURE_DER`, and `TRON_SIGNATURE` or `TRON_SIGNATURE_DER`. Leave both variables for a row unset to preview it. You can replace this field with a literal from the table above.
 
-```sh
-(cd go && go test -count=1 -v -run TestExternalSignature ./tron)
-(cd go && go test -count=1 -v -run TestExternalSignature ./eth)
-(cd rust && cargo test --test tron external_signature -- --ignored --nocapture)
-(cd rust && cargo test --test eth external_signature -- --ignored --nocapture)
-```
+**DER** accepts Base64, hex with optional `0x`, or a binary file such as `@/absolute/path/signature.der`. Verification normalizes high S and tries recovery IDs 0 and 1 against the owner and digest. **Recoverable hex** uses 32-byte big-endian R, 32-byte big-endian S and one recovery byte (`00` or `01`), without a `0x` prefix.
 
-3. Check the derived 20-byte owner and unsigned JSON. Choose the signing input below. Keep all inputs fixed for the second run. If you used zero for the TRON timestamp, paste the printed timestamp into this test before rerunning it.
+## Optional testnet broadcast
 
-   - **Signer hashes internally** — Decode `raw_to_sign_hex` to bytes and send those bytes to the signer. If the signer explicitly accepts hex, paste the hex value directly. Use the printed `hash_algorithm` with no extra message prefix. ETH uses Keccak-256 over the EIP-155 RLP payload. TRON uses SHA-256 over the inner protobuf `raw_data` only. A SHA-256-only signer cannot hash the ETH payload correctly.
-   - **Signer accepts a digest** — Use the 32 bytes in `hash` with hashing disabled. Hashing the raw input once with the listed algorithm produces this same digest.
+All rows start with `broadcast: false`. For submission, replace the example addresses and refresh the network inputs above. Shasta requires a recent block and an unexpired transaction. Inspect and verify the transaction first, then set **`broadcast: true`** and run the command with **`CHAINLAB_CASE` set to that exact row**. Reset the flag afterwards. An unselected table run or a missing signature never sends anything.
 
-   The `bytes` field printed after signing is the complete signed transaction. Keep it separate from `raw_to_sign_hex`.
-
-4. Choose one signature format below and rerun the same command to verify and print the signed JSON and bytes. Leave both signature inputs empty on the first run.
-
-| Signer output | Go test field | Rust environment variable |
-| --- | --- | --- |
-| DER-encoded ECDSA signature | `signatureDER` | `ETH_SIGNATURE_DER` or `TRON_SIGNATURE_DER` |
-| Recoverable signature in hex | `signatureHex` | `ETH_SIGNATURE` or `TRON_SIGNATURE` |
-
-**DER** accepts standard Base64 (such as `MEQC…`), hex (optional `0x`), or a binary file path prefixed with `@`. For example, set `const signatureDER = "@/absolute/path/signature.der"` in Go or `export ETH_SIGNATURE_DER='@/absolute/path/signature.der'` for Rust. Supply the DER bytes as returned by the signer. The test converts R and S to 32 bytes each, normalizes high S to low S, then tries recovery IDs 0 and 1 against the expected owner and transaction digest. A mismatch fails verification.
-
-**Recoverable hex** uses 32-byte big-endian R, 32-byte big-endian S and one recovery byte (`00` or `01`), without a `0x` prefix.
-
-The editable TRON examples use placeholder addresses and a historical block and timestamp. The fixed vectors use a synthetic block reference. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
+The utility submits the signed bytes to Sepolia via [eth_sendRawTransaction](https://ethereum.org/en/developers/docs/apis/json-rpc/#eth_sendrawtransaction) or Shasta via [BroadcastHex](https://developers.tron.network/reference/broadcasthex). It checks the returned transaction ID against the locally signed transaction. `broadcast_accepted=true` means the node accepted the submission. Check the explorer for execution and confirmation. If a request times out, check the transaction ID before retrying.
 
 See the [TRON transaction guide](https://developers.tron.network/docs/transaction), [protobuf schema](https://github.com/tronprotocol/protocol/blob/master/core/Tron.proto) and [TRC-20 interface](https://developers.tron.network/docs/trc20-protocol-interface).

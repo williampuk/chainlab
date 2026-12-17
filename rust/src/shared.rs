@@ -183,8 +183,8 @@ pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool)
         .is_ok_and(|key| owner(&key) == expected)
 }
 
-// The digest is already hashed. Both chains expect R and S followed by the recovery bit.
-pub(crate) fn sign(key: &SecretKey, hash: [u8; 32]) -> Vec<u8> {
+/// Sign a precomputed digest and return R, S and the recovery bit.
+pub fn sign(key: &SecretKey, hash: [u8; 32]) -> Vec<u8> {
     let (id, rs) = Secp256k1::signing_only()
         .sign_ecdsa_recoverable(Message::from_digest(hash), key)
         .serialize_compact();
