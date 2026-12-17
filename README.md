@@ -48,7 +48,7 @@ For a real testnet submission, check balances, contract address, token decimals 
 
 ## Offline signing
 
-Use the Go and Rust tests as editable utilities for building and inspecting real transaction data. They start with saved example inputs and never broadcast. Run either test suite from the repository root. Each prints the signing digest, signed JSON and full signed transaction in hex. Each local signing case generates its own fresh secp256k1 key in memory.
+Use the Go and Rust tests as editable utilities for building and inspecting real transaction data. They start with saved example inputs and never broadcast. Run either test suite from the repository root. Each prints the raw signing input in hex, the hash algorithm, the signing digest, signed JSON and full signed transaction in hex. Each local signing case generates its own fresh secp256k1 key in memory.
 
 ```sh
 (cd go && go test -count=1 -v ./...)
@@ -115,14 +115,14 @@ Edit the [Go cases](go/eth/eth_test.go) or [Rust cases](rust/tests/eth.rs). Use 
 
 The examples use legacy [EIP-155](https://eips.ethereum.org/EIPS/eip-155) with Sepolia chain ID 11155111, nonce 9, gas price 20 gwei and gas limits of 21,000 for ETH or 100,000 for tokens. Use disposable test keys. The fixtures do not query network state or broadcast transactions.
 
-- Unsigned bytes are the RLP signing payload. Sign its Keccak-256 digest (`Hash` in Go, `hash` in Rust) directly. The owner is checked during recovery and is absent from the payload.
+- Unsigned bytes are the EIP-155 RLP signing payload. Its Keccak-256 digest is `Hash` in Go and `hash` in Rust. The owner is checked during recovery and is absent from the payload.
 - Use the same signing and verification methods as TRON below. Supply low-S signatures with recovery byte 00 or 01. The builder computes the chain-specific v.
 - Signed bytes are the wire transaction. The signing digest stays unchanged. The signed JSON includes `txID`, the Keccak-256 hash of the signed bytes. The JSON is for inspection. Fields from nonce through data show raw hex bytes, with zero encoded as an empty string.
 
 ## TRON signing
 
 1. Call Go Build or Rust Transaction::build with the owner and call. The transaction holds the full unsigned JSON, outer protobuf bytes and a 32-byte hash. Treat these outputs as read-only. Rebuild to change a field.
-2. The transaction ID is SHA-256 of the serialized inner raw_data. Sign that digest directly with secp256k1 ECDSA. Avoid extra hashing, ETH message prefixes and chain ID adjustment.
+2. The transaction ID is SHA-256 of the serialized inner `raw_data`. Use the signing input described below with secp256k1 ECDSA.
 3. Sign/sign returns a signed copy. WithSignature/with_signature accepts an external signature. Both leave the ID unchanged. Verify/verify checks a detached signature against the original build by recovering the public key and comparing its address to the owner. It assumes a single default owner and does not validate arbitrary edited JSON or check network state.
 
 ## Try an external signer
@@ -139,9 +139,23 @@ Open `TestExternalSignature` in [Go TRON](go/tron/tron_test.go) or [Go ETH](go/e
 (cd rust && cargo test --test eth external_signature -- --ignored --nocapture)
 ```
 
-3. Check the derived 20-byte owner and unsigned JSON. Sign the printed digest directly. Keep all inputs fixed for the second run. If you used zero for the TRON timestamp, paste the printed timestamp into this test before rerunning it. Supply Go `signatureHex` or export Rust `ETH_SIGNATURE` or `TRON_SIGNATURE` and rerun to verify and print signed JSON and bytes.
+3. Check the derived 20-byte owner and unsigned JSON. Choose the signing input below. Keep all inputs fixed for the second run. If you used zero for the TRON timestamp, paste the printed timestamp into this test before rerunning it.
 
-Use hex without 0x, containing 32-byte big-endian R, 32-byte big-endian S and one recovery byte (00 or 01). For DER output, decode and pad the scalars first. If the signer omits the recovery byte, try both values and keep the one that verifies for the expected owner. An empty signature stops after printing the unsigned transaction and digest.
+   - **Signer hashes internally** — Decode `raw_to_sign_hex` to bytes and send those bytes to the signer. If the signer explicitly accepts hex, paste the hex value directly. Use the printed `hash_algorithm` with no extra message prefix. ETH uses Keccak-256 over the EIP-155 RLP payload. TRON uses SHA-256 over the inner protobuf `raw_data` only. A SHA-256-only signer cannot hash the ETH payload correctly.
+   - **Signer accepts a digest** — Use the 32 bytes in `hash` with hashing disabled. Hashing the raw input once with the listed algorithm produces this same digest.
+
+   The `bytes` field printed after signing is the complete signed transaction. Keep it separate from `raw_to_sign_hex`.
+
+4. Choose one signature format below and rerun the same command to verify and print the signed JSON and bytes. Leave both signature inputs empty on the first run.
+
+| Signer output | Go test field | Rust environment variable |
+| --- | --- | --- |
+| DER-encoded ECDSA signature | `signatureDER` | `ETH_SIGNATURE_DER` or `TRON_SIGNATURE_DER` |
+| Recoverable signature in hex | `signatureHex` | `ETH_SIGNATURE` or `TRON_SIGNATURE` |
+
+**DER** accepts standard Base64 (such as `MEQC…`), hex (optional `0x`), or a binary file path prefixed with `@`. For example, set `const signatureDER = "@/absolute/path/signature.der"` in Go or `export ETH_SIGNATURE_DER='@/absolute/path/signature.der'` for Rust. Supply the DER bytes as returned by the signer. The test converts R and S to 32 bytes each, normalizes high S to low S, then tries recovery IDs 0 and 1 against the expected owner and transaction digest. A mismatch fails verification.
+
+**Recoverable hex** uses 32-byte big-endian R, 32-byte big-endian S and one recovery byte (`00` or `01`), without a `0x` prefix.
 
 The editable TRON examples use placeholder addresses and a historical block and timestamp. The fixed vectors use a synthetic block reference. They cannot be broadcast. Live transactions require a recent block reference, fresh timestamps, actual addresses and an appropriate fee limit. No node connection or funds are needed here.
 

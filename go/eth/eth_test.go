@@ -87,6 +87,15 @@ func mustAddress(t *testing.T, text string) Address {
 	return addr
 }
 
+func logSigningInput(t *testing.T, tx *Transaction) {
+	t.Helper()
+	// Before signing, Bytes is the EIP-155 RLP payload.
+	if [32]byte(shared.Keccak(tx.Bytes)) != tx.Hash {
+		t.Fatal("EIP-155 signing payload does not match digest")
+	}
+	t.Logf("raw_to_sign_hex=%x\nhash_algorithm=Keccak-256\nhash=%x", tx.Bytes, tx.Hash)
+}
+
 func checkTransaction(t *testing.T, c Call, params Params) {
 	t.Helper()
 	key, err := secp.GeneratePrivateKey()
@@ -104,11 +113,12 @@ func checkTransaction(t *testing.T, c Call, params Params) {
 		return tx
 	}
 	tx := build(owner, c)
+	logSigningInput(t, tx)
 	signed, err := tx.Sign(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("hash=%x\n%s\nbytes=%x", tx.Hash, signed.JSON, signed.Bytes)
+	t.Logf("signed=%s\nbytes=%x", signed.JSON, signed.Bytes)
 	var view struct{ Signature string }
 	if err = json.Unmarshal(signed.JSON, &view); err != nil {
 		t.Fatal(err)
@@ -167,7 +177,9 @@ func TestExternalSignature(t *testing.T) {
 	// Paste Base64 DER directly, paste hex, or use "@/absolute/path/to/public.der" or "@.../public.sec".
 	const publicKey = ""
 	const ownerHex = "0000000000000000000000000000000000000001" // fallback when publicKey is empty
-	const signatureHex = ""                                     // R || S || recovery ID
+	// Fill only one signature field. Leave both empty to print the raw signing input and digest.
+	const signatureHex = "" // R || S || recovery ID
+	const signatureDER = "" // Base64, hex or "@/absolute/path/signature.der"
 	// Copy the Call and params values from a TestTransactions row to sign that example.
 	call := Call{
 		Method: Native,
@@ -191,11 +203,11 @@ func TestExternalSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("owner=%x unsigned=%s", sender, tx.JSON)
-	t.Logf("sign this digest once: %x", tx.Hash)
-	if signatureHex == "" {
+	logSigningInput(t, tx)
+	if signatureHex == "" && signatureDER == "" {
 		t.Skip("placeholder signature")
 	}
-	sig, err := hex.DecodeString(signatureHex)
+	sig, err := shared.LoadSignature(sender, tx.Hash, signatureHex, signatureDER)
 	if err != nil {
 		t.Fatal(err)
 	}

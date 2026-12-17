@@ -36,24 +36,27 @@ func OwnerFromPublicKey(data []byte) (Address, error) {
 
 // LoadOwner reads Base64 DER, hex or @path to a binary public key.
 func LoadOwner(input string) (Address, error) {
+	data, err := loadSignerBytes(input)
+	if err != nil {
+		return Address{}, err
+	}
+	return OwnerFromPublicKey(data)
+}
+
+// Public keys and DER signatures share the same input encodings.
+func loadSignerBytes(input string) ([]byte, error) {
 	input = strings.TrimSpace(input)
-	var data []byte
-	var err error
 	if path, ok := strings.CutPrefix(input, "@"); ok {
-		data, err = os.ReadFile(path)
-	} else if strings.HasPrefix(input, "M") {
+		return os.ReadFile(path)
+	}
+	if strings.HasPrefix(input, "M") {
 		// A DER SEQUENCE starts with 0x30, which always encodes to an initial M.
 		encoded := strings.Join(strings.Fields(input), "")
 		encoding := base64.StdEncoding.Strict()
 		if !strings.HasSuffix(encoded, "=") {
 			encoding = encoding.WithPadding(base64.NoPadding)
 		}
-		data, err = encoding.DecodeString(encoded)
-	} else {
-		data, err = hex.DecodeString(strings.TrimPrefix(input, "0x"))
+		return encoding.DecodeString(encoded)
 	}
-	if err != nil {
-		return Address{}, err
-	}
-	return OwnerFromPublicKey(data)
+	return hex.DecodeString(strings.TrimPrefix(input, "0x"))
 }

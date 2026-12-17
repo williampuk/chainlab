@@ -1,6 +1,7 @@
 use alloy_primitives::U256;
 use chainlab::tron::{Address, Call, Method, Transaction, owner, parse_address};
 use secp256k1::{Secp256k1, rand};
+use sha2::{Digest, Sha256};
 
 // Copy a row to add another transaction, including another call to the same method.
 // Use T... Base58Check or 41-prefixed hex for addresses.
@@ -143,15 +144,28 @@ impl ShastaParams {
     }
 }
 
+fn print_signing_input(tx: &Transaction) {
+    // Only the inner raw_data is hashed. bytes contains the outer transaction.
+    let raw_hex = tx.json["raw_data_hex"]
+        .as_str()
+        .expect("missing raw_data_hex");
+    let raw = hex::decode(raw_hex).expect("invalid raw_data_hex");
+    assert_eq!(Sha256::digest(raw)[..], tx.hash);
+    println!(
+        "raw_to_sign_hex={raw_hex}\nhash_algorithm=SHA-256\nhash={}",
+        hex::encode(tx.hash)
+    );
+}
+
 fn check_transaction(call: Call, mut params: ShastaParams) {
     // Generate an ephemeral owner. Never print the private key.
     let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
     let sender = owner(&public);
     let tx = params.build(sender, call);
+    print_signing_input(&tx);
     let signed = tx.sign(&key).unwrap();
     println!(
-        "hash={}\n{}\nbytes={}",
-        hex::encode(tx.hash),
+        "signed={}\nbytes={}",
         signed.json,
         hex::encode(signed.bytes)
     );
@@ -228,8 +242,6 @@ fn vectors() {
 // Fixed fingerprints of the original signed envelopes, independent of Shasta inputs.
 #[test]
 fn signed_vectors() {
-    use sha2::{Digest, Sha256};
-
     let key = secp256k1::SecretKey::from_byte_array([0x46; 32]).unwrap();
     let sender = owner(&key.public_key(&Secp256k1::new()));
     for (method, expected) in [
@@ -261,7 +273,10 @@ fn external_signature() {
     let public_key = "";
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
+    // Set only one signature. Leave both unset to print the raw signing input and digest.
     let signature_hex = std::env::var("TRON_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
+    // DER as Base64, hex or "@/absolute/path/signature.der".
+    let signature_der = std::env::var("TRON_SIGNATURE_DER").unwrap_or_default();
     // Copy the call and params values from a transactions row to sign that example.
     let call = Call {
         method: Method::Native,
@@ -283,13 +298,13 @@ fn external_signature() {
     let tx = params.build(sender, call);
     println!("timestamp_ms={}", tx.json["raw_data"]["timestamp"]);
     println!("owner={} unsigned={}", hex::encode(sender), tx.json);
-    println!("sign this digest once: {}", hex::encode(tx.hash));
-    if signature_hex.is_empty() {
+    print_signing_input(&tx);
+    if signature_hex.is_empty() && signature_der.is_empty() {
         return;
     }
-    let signed = tx
-        .with_signature(&hex::decode(signature_hex).unwrap())
-        .expect("invalid signature");
+    let sig = chainlab::shared::load_signature(sender, tx.hash, &signature_hex, &signature_der)
+        .expect("invalid external signature");
+    let signed = tx.with_signature(&sig).expect("invalid signature");
     println!(
         "signed={}\nbytes={}",
         signed.json,

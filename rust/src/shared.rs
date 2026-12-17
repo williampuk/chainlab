@@ -41,6 +41,11 @@ pub fn owner_from_public_key(data: &[u8]) -> Result<Address, &'static str> {
 
 /// Read Base64 DER, hex or @path to a binary public key.
 pub fn load_owner(input: &str) -> Result<Address, Box<dyn std::error::Error>> {
+    Ok(owner_from_public_key(&load_signer_bytes(input)?)?)
+}
+
+// Public keys and DER signatures share the same input encodings.
+fn load_signer_bytes(input: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use base64::{
         Engine,
         engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
@@ -60,7 +65,7 @@ pub fn load_owner(input: &str) -> Result<Address, Box<dyn std::error::Error>> {
     } else {
         hex::decode(input.strip_prefix("0x").unwrap_or(input))?
     };
-    Ok(owner_from_public_key(&data)?)
+    Ok(data)
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +122,41 @@ impl Call {
             .abi_encode(),
         })
     }
+}
+
+/// Supply either recoverable hex or a DER signature in Base64, hex or a binary
+/// @path. Use the exact transaction digest sent to the signer.
+pub fn load_signature(
+    expected: Address,
+    hash: [u8; 32],
+    signature_hex: &str,
+    signature_der: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if signature_hex.is_empty() == signature_der.is_empty() {
+        return Err("supply exactly one of signature_hex and signature_der".into());
+    }
+    if !signature_hex.is_empty() {
+        let sig = hex::decode(signature_hex)?;
+        if !verify(expected, hash, &sig, false) {
+            return Err("invalid R || S || recovery ID for this owner and digest".into());
+        }
+        return Ok(sig);
+    }
+
+    let data = load_signer_bytes(signature_der)?;
+    let mut parsed =
+        secp256k1::ecdsa::Signature::from_der(&data).map_err(|_| "invalid DER signature")?;
+    // DER omits the recovery ID. Normalize before finding the matching parity.
+    parsed.normalize_s();
+    let mut sig = parsed.serialize_compact().to_vec();
+    sig.push(0);
+    for id in 0..=1 {
+        sig[64] = id;
+        if verify(expected, hash, &sig, true) {
+            return Ok(sig);
+        }
+    }
+    Err("DER signature does not match this owner and digest".into())
 }
 
 pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool) -> bool {

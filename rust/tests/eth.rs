@@ -113,16 +113,26 @@ fn transactions() {
     assert!(ran, "no transaction matched CHAINLAB_CASE={selected:?}");
 }
 
+fn print_signing_input(tx: &Transaction) {
+    // Before signing, bytes is the EIP-155 RLP payload.
+    assert_eq!(alloy_primitives::keccak256(&tx.bytes).0, tx.hash);
+    println!(
+        "raw_to_sign_hex={}\nhash_algorithm=Keccak-256\nhash={}",
+        hex::encode(&tx.bytes),
+        hex::encode(tx.hash)
+    );
+}
+
 fn check_transaction(call: Call, params: Params) {
     // Generate an ephemeral owner. Never print the private key.
     let (key, public) = Secp256k1::new().generate_keypair(&mut rand::rng());
     let sender = owner(&public);
     let build = |sender, call| Transaction::build_sepolia(sender, call, params).unwrap();
     let tx = build(sender, call);
+    print_signing_input(&tx);
     let signed = tx.sign(&key).unwrap();
     println!(
-        "hash={}\n{}\nbytes={}",
-        hex::encode(tx.hash),
+        "signed={}\nbytes={}",
         signed.json,
         hex::encode(signed.bytes)
     );
@@ -203,7 +213,10 @@ fn external_signature() {
     let public_key = "";
     // Fallback when public_key is empty.
     let owner_hex = "0000000000000000000000000000000000000001";
+    // Set only one signature. Leave both unset to print the raw signing input and digest.
     let signature_hex = std::env::var("ETH_SIGNATURE").unwrap_or_default(); // R || S || recovery ID
+    // DER as Base64, hex or "@/absolute/path/signature.der".
+    let signature_der = std::env::var("ETH_SIGNATURE_DER").unwrap_or_default();
     // Copy the call and params values from a transactions row to sign that example.
     let call = Call {
         method: Method::Native,
@@ -223,13 +236,13 @@ fn external_signature() {
     };
     let tx = Transaction::build_sepolia(sender, call, params).unwrap();
     println!("owner={} unsigned={}", hex::encode(sender), tx.json);
-    println!("sign this digest once: {}", hex::encode(tx.hash));
-    if signature_hex.is_empty() {
+    print_signing_input(&tx);
+    if signature_hex.is_empty() && signature_der.is_empty() {
         return;
     }
-    let signed = tx
-        .with_signature(&hex::decode(signature_hex).unwrap())
-        .expect("invalid signature");
+    let sig = chainlab::shared::load_signature(sender, tx.hash, &signature_hex, &signature_der)
+        .expect("invalid external signature");
+    let signed = tx.with_signature(&sig).expect("invalid signature");
     println!(
         "signed={}\nbytes={}",
         signed.json,

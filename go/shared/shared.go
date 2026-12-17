@@ -3,8 +3,10 @@ package shared
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -84,6 +86,45 @@ func (c Call) Calldata() ([]byte, error) {
 	default:
 		return nil, errors.New("unknown method")
 	}
+}
+
+// LoadSignature accepts either recoverable hex or a DER signature in Base64,
+// hex or a binary @path. The digest is the exact transaction hash sent to the signer.
+func LoadSignature(owner Address, hash [32]byte, signatureHex, signatureDER string) ([]byte, error) {
+	if (signatureHex == "") == (signatureDER == "") {
+		return nil, errors.New("supply exactly one of signatureHex and signatureDER")
+	}
+	if signatureHex != "" {
+		sig, err := hex.DecodeString(signatureHex)
+		if err != nil || !Verify(owner, hash, sig) {
+			return nil, errors.New("invalid R || S || recovery ID for this owner and digest")
+		}
+		return sig, nil
+	}
+
+	data, err := loadSignerBytes(signatureDER)
+	if err != nil {
+		return nil, fmt.Errorf("read DER signature: %w", err)
+	}
+	parsed, err := ecdsa.ParseDERSignature(data)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DER signature: %w", err)
+	}
+	// DER omits the recovery ID. Normalize before finding the matching parity.
+	r, s := parsed.R(), parsed.S()
+	if s.IsOverHalfOrder() {
+		s.Negate()
+	}
+	sig := make([]byte, 65)
+	r.PutBytesUnchecked(sig[:32])
+	s.PutBytesUnchecked(sig[32:64])
+	for id := byte(0); id <= 1; id++ {
+		sig[64] = id
+		if Verify(owner, hash, sig) {
+			return sig, nil
+		}
+	}
+	return nil, errors.New("DER signature does not match this owner and digest")
 }
 
 func Verify(owner Address, hash [32]byte, sig []byte) bool {
