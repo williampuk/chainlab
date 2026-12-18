@@ -56,21 +56,27 @@ func mustAddress(t *testing.T, parse addressParser, text string) shared.Address 
 	return a
 }
 
+func fixtureKey(t *testing.T, fixture string) *secp.PrivateKey {
+	t.Helper()
+	if fixture != alice && fixture != bob {
+		t.Fatal("unknown fixture")
+	}
+	data, err := hex.DecodeString(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := secp.PrivKeyFromBytes(data)
+	t.Cleanup(key.Zero)
+	return key
+}
+
 func (s signer) resolve(t *testing.T, parse addressParser) (shared.Address, *secp.PrivateKey) {
 	t.Helper()
 	if s.fixture != "" {
 		if s.publicKey != "" || s.owner != "" {
 			t.Fatal("choose a fixture or an external signer")
 		}
-		if s.fixture != alice && s.fixture != bob {
-			t.Fatal("unknown fixture")
-		}
-		data, err := hex.DecodeString(s.fixture)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key := secp.PrivKeyFromBytes(data)
-		t.Cleanup(key.Zero)
+		key := fixtureKey(t, s.fixture)
 		return shared.Owner(key.PubKey()), key
 	}
 	if s.publicKey != "" {
@@ -101,10 +107,19 @@ func (s signature) load(t *testing.T, owner shared.Address, key *secp.PrivateKey
 	return sig
 }
 
-func runCases[T interface {
+type namedCase interface {
 	caseName() string
 	run(*testing.T, bool)
-}](t *testing.T, cases []T) {
+}
+
+func runCases[T namedCase](t *testing.T, rows []T, bitcoin []btcCase) {
+	cases := make([]namedCase, 0, len(rows)+len(bitcoin))
+	for _, row := range rows {
+		cases = append(cases, row)
+	}
+	for _, row := range bitcoin {
+		cases = append(cases, row)
+	}
 	t.Helper()
 	selected := os.Getenv("CHAINLAB_CASE")
 	seen := make(map[string]bool)

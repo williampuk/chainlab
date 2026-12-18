@@ -122,24 +122,32 @@ func TokenArguments(data []byte) map[string]string {
 // LoadSignature accepts either recoverable hex or a DER signature in Base64,
 // hex or a binary @path. The digest is the exact transaction hash sent to the signer.
 func LoadSignature(owner Address, hash [32]byte, signatureHex, signatureDER string) ([]byte, error) {
+	_, sig, err := LoadSignatureFor(hash, signatureHex, signatureDER, func(key *secp.PublicKey) bool { return Owner(key) == owner })
+	return sig, err
+}
+
+// LoadSignatureFor matches the recovered key against the chain's owner rule.
+// The returned signature is R || S || recovery ID.
+func LoadSignatureFor(hash [32]byte, signatureHex, signatureDER string, matches func(*secp.PublicKey) bool) (*secp.PublicKey, []byte, error) {
 	if (signatureHex == "") == (signatureDER == "") {
-		return nil, errors.New("supply exactly one of signatureHex and signatureDER")
+		return nil, nil, errors.New("supply exactly one of signatureHex and signatureDER")
 	}
 	if signatureHex != "" {
 		sig, err := hex.DecodeString(signatureHex)
-		if err != nil || !Verify(owner, hash, sig) {
-			return nil, errors.New("invalid R || S || recovery ID for this owner and digest")
+		key := recoverKey(hash, sig)
+		if err != nil || key == nil || !matches(key) {
+			return nil, nil, errors.New("invalid R || S || recovery ID for this owner and digest")
 		}
-		return sig, nil
+		return key, sig, nil
 	}
 
 	data, err := loadSignerBytes(signatureDER)
 	if err != nil {
-		return nil, fmt.Errorf("read DER signature: %w", err)
+		return nil, nil, fmt.Errorf("read DER signature: %w", err)
 	}
 	parsed, err := ecdsa.ParseDERSignature(data)
 	if err != nil {
-		return nil, fmt.Errorf("invalid DER signature: %w", err)
+		return nil, nil, fmt.Errorf("invalid DER signature: %w", err)
 	}
 	// DER omits the recovery ID. Normalize before finding the matching parity.
 	r, s := parsed.R(), parsed.S()
@@ -151,23 +159,28 @@ func LoadSignature(owner Address, hash [32]byte, signatureHex, signatureDER stri
 	s.PutBytesUnchecked(sig[32:64])
 	for id := byte(0); id <= 1; id++ {
 		sig[64] = id
-		if Verify(owner, hash, sig) {
-			return sig, nil
+		if key := recoverKey(hash, sig); key != nil && matches(key) {
+			return key, sig, nil
 		}
 	}
-	return nil, errors.New("DER signature does not match this owner and digest")
+	return nil, nil, errors.New("DER signature does not match this owner and digest")
 }
 
 func Verify(owner Address, hash [32]byte, sig []byte) bool {
+	key := recoverKey(hash, sig)
+	return key != nil && Owner(key) == owner
+}
+
+func recoverKey(hash [32]byte, sig []byte) *secp.PublicKey {
 	if len(sig) != 65 || sig[64] > 1 {
-		return false
+		return nil
 	}
-	// This library puts 27 + recovery ID first for uncompressed keys.
 	compact := append([]byte{27 + sig[64]}, sig[:64]...)
-	pub, _, err := ecdsa.RecoverCompact(compact, hash[:])
-	// Recovery alone can yield a key even for the wrong digest. Bind it
-	// to the owner encoded in the transaction, not a caller-supplied key.
-	return err == nil && Owner(pub) == owner
+	key, _, err := ecdsa.RecoverCompact(compact, hash[:])
+	if err != nil {
+		return nil
+	}
+	return key
 }
 
 // Sign takes an already hashed transaction. Move the recovery byte from

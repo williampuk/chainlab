@@ -182,5 +182,5 @@ func TestTransactions(t *testing.T) {
 			},
 		},
 	}
-	runCases(t, cases)
+	runCases(t, cases, btcCases())
 }

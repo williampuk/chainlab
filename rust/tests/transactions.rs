@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 
 #[path = "transactions/broadcast.rs"]
 mod broadcast;
+#[path = "transactions/btc.rs"]
+mod btc;
 #[path = "transactions/decode.rs"]
 mod decode;
 use broadcast::Network;
@@ -236,7 +238,7 @@ fn transactions() -> Result<()> {
             },
         },
     ];
-    run_cases(cases, |c| c.name, Case::run)
+    run_cases(cases, btc::cases(), |c| c.name, Case::run)
 }
 
 // Paste raw_to_sign_hex or bytes in hex (optional 0x) or standard Base64.
@@ -285,19 +287,20 @@ fn raw_transactions() -> Result<()> {
             broadcast: false,
         },
     ];
-    run_cases(cases, |c| c.name, RawCase::run)
+    run_cases(cases, btc::raw_cases(), |c| c.name, RawCase::run)
 }
 
 fn run_cases<T, const N: usize>(
     cases: [T; N],
+    bitcoin: Vec<btc::Case>,
     name: fn(&T) -> &'static str,
     run: fn(T, bool) -> Result<()>,
 ) -> Result<()> {
     let selected = std::env::var("CHAINLAB_CASE").unwrap_or_default();
     let mut names = std::collections::HashSet::new();
-    for case in &cases {
-        if name(case).is_empty() || !names.insert(name(case)) {
-            return Err(format!("empty or duplicate case name {:?}", name(case)).into());
+    for label in cases.iter().map(name).chain(bitcoin.iter().map(|c| c.name)) {
+        if label.is_empty() || !names.insert(label) {
+            return Err(format!("empty or duplicate case name {label:?}").into());
         }
     }
     if !selected.is_empty() && !names.contains(selected.as_str()) {
@@ -310,6 +313,12 @@ fn run_cases<T, const N: usize>(
         println!("case={}", name(&case));
         let explicit = selected == name(&case);
         run(case, explicit)?;
+    }
+    for case in bitcoin {
+        if selected.is_empty() || selected == case.name {
+            println!("case={}", case.name);
+            case.run(!selected.is_empty())?;
+        }
     }
     Ok(())
 }

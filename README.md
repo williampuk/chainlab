@@ -2,7 +2,7 @@
 
 A multi-chain playground for building and signing transactions, experimenting with smart contracts, and sharing blockchain utilities in Go and Rust.
 
-Go packages live under `example.com/chainlab/{eth,tron,shared}`. Rust exposes `chainlab::{eth, tron, shared}`. Existing TRON callers should import the `tron` module. Both chains reuse address derivation, token ABI encoding and recoverable secp256k1 signatures from `shared`.
+Go packages live under `example.com/chainlab/{btc,eth,tron,shared}`. Rust exposes `chainlab::{btc, eth, tron, shared}`. Existing TRON callers should import the `tron` module. ETH and TRON reuse address derivation, token ABI encoding and recoverable secp256k1 signatures from `shared`.
 
 ## Transaction libraries
 
@@ -10,10 +10,11 @@ Use Go 1.25+ and Rust 1.94.1+ with Cargo. Once dependencies are cached, the tran
 
 | Network | Go | Rust |
 | --- | --- | --- |
+| Bitcoin | [btcd](https://github.com/btcsuite/btcd) wire, txscript and btcutil/psbt | [rust-bitcoin](https://github.com/rust-bitcoin/rust-bitcoin) transactions, PSBT and sighash cache |
 | Ethereum | [go-ethereum](https://github.com/ethereum/go-ethereum) legacy transactions and EIP-155 signer | [Alloy](https://github.com/alloy-rs/alloy) `TxLegacy` and `SignableTransaction` |
 | TRON | [GoTRON SDK](https://github.com/fbsobreira/gotron-sdk) generated contract and transaction types with Go protobuf | [Anychain TRON](https://crates.io/crates/anychain-tron) contract builders, transaction parameters and generated protobuf types |
 
-GoTRON's high-level transfer builder calls a node. We populate its generated types locally so the supplied block reference and clock determine the signing digest. Both chains use go-ethereum's ABI package in Go and Alloy's Solidity bindings in Rust for token calls. The JSON views keep the hex fields used by the signing examples.
+GoTRON's high-level transfer builder calls a node. We populate its generated types locally so the supplied block reference and clock determine the signing digest. ETH and TRON use go-ethereum's ABI package in Go and Alloy's Solidity bindings in Rust for token calls. The JSON views keep the hex fields used by the signing examples.
 
 ## Testnet experiments
 
@@ -47,6 +48,8 @@ Sepolia's nonce is the sender's transaction sequence number. Two transactions us
 For a real testnet submission, check balances, contract address, token decimals and allowances first. Local signature verification cannot establish that a node will accept the transaction or a contract will succeed. See the [Ethereum RPC reference](https://ethereum.org/developers/docs/apis/json-rpc/) and [TRON transaction guide](https://developers.tron.network/docs/transaction).
 
 ## Transaction utility
+
+For BTC, see [Bitcoin PSBTs](#bitcoin-psbts) for the Go and Rust tables. The examples below use ETH and TRON.
 
 Edit the table in [Go `TestTransactions`](go/transactions/transactions_test.go) or [Rust `transactions`](rust/tests/transactions.rs). Copy a row, give it a unique name and set its signer, call, network parameters, signature and broadcast flag. Each row is independent. The native examples use external signers and the token examples use two reproducible keypairs. The regression vectors and `check_testnets.py` are separate.
 
@@ -125,6 +128,44 @@ ERC-20 and TRC-20 transfers and approvals accept **0 through 2²⁵⁶ − 1**. 
 Go uses `github.com/holiman/uint256`. Use `uint256.FromDecimal` to handle parse errors outside test literals. Rust uses `alloy_primitives::U256`. Negative amounts and 2²⁵⁶ or larger are out of range. The builders require a positive native amount, up to 2²⁵⁶ − 1 wei for ETH and 2⁶³ − 1 sun for TRX.
 
 The address parsers return 20-byte addresses for ABI arguments. The TRON builder adds the 41 prefix for protobuf fields.
+
+## Bitcoin PSBTs
+
+Edit the BTC rows in [Go](go/transactions/btc_test.go) or [Rust](rust/tests/transactions/btc.rs). The examples use **Bitcoin Testnet4**, public fixture keys and fake outpoints. Never fund the fixture addresses. All cases run offline by default.
+
+| Task | Case | Default action |
+| --- | --- | --- |
+| Build a native SegWit spend | `btc-p2wpkh` | Preview for external signing |
+| Build a nested SegWit spend | `btc-p2sh-p2wpkh` | Sign with Bob |
+| Load a saved native spend | `raw-btc-p2wpkh` | Sign with Alice |
+| Load a saved nested spend | `raw-btc-p2sh-p2wpkh` | Preview for external signing |
+
+```sh
+(cd go && CHAINLAB_CASE=btc-p2wpkh go test -count=1 -v -run '^TestTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=btc-p2wpkh cargo test --locked --test transactions transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh go test -count=1 -v -run '^TestRawTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh cargo test --locked --test transactions raw_transactions -- --exact --nocapture)
+```
+
+### Build or inspect a payment
+
+Use `btc.Build` / `btc::Transaction::build` with a BTC `Call` and `Params`. Each input needs the previous txid in explorer order, zero-based output index, owner address, exact value in satoshis and sequence. You can mix P2WPKH and P2SH-P2WPKH inputs. For a nested input, `btc.Owner` / `btc::owner` returns the address and redeem script. The tables derive the script from the matching signer when omitted. A P2SH address alone cannot identify the witness program.
+
+List every payment and change output. Other destination address types are allowed. The builder checks that inputs minus outputs equal the explicit fee in satoshis. New transactions use version 2. Lock time is zero by default, a block height below 500,000,000 or Unix seconds starting at that threshold. At least one sequence must be below `0xffffffff` for lock time to apply. The examples use `0xfffffffd`.
+
+To inspect an existing payment, paste a Base64 or hex [BIP174 PSBT v0](https://bips.dev/174/) in the raw table and clear `signers`. The decoder accepts unfinalized PSBTs with a witness UTXO per input and a matching redeem script for each nested input. It verifies existing partial signatures. Check each outpoint, amount and script against a trusted source before signing. The utility cannot check whether a UTXO exists or is unspent. A PSBT does not identify the network.
+
+### Sign each input
+
+Supply one signer entry per input in order. Leave a signature empty to skip that input. You can use a fixture or paste a public key in the formats described [below](#try-an-external-signer). An empty public key uses the owner from the input. For a PSBT-aware signer, use `psbt` and paste its returned unfinalized PSBT into the raw table. For a detached ECDSA signer, use the matching input's [BIP143](https://bips.dev/143/) signing data with `SIGHASH_ALL`.
+
+| Signer behavior | Hex field to decode to bytes |
+| --- | --- |
+| Applies SHA-256 twice | `raw_to_sign_hex` |
+| Applies SHA-256 once | `single_sha256_signer_input_hex` |
+| Signs a 32-byte digest directly | `hash` |
+
+Supply bare DER without a sighash byte, or recoverable hex. Rust's native preview reads `BTC_SIGNATURE_DER` or `BTC_SIGNATURE`. Each verified signature becomes a PSBT partial signature. The utility prints the resulting PSBT in Base64 as `result_psbt` and hex as `bytes`. Once all inputs are signed, it also prints the extracted transaction as `wire_hex` and its `txID`. Only the extracted transaction can be submitted. Optional BTC submission uses [mempool.space Testnet4](https://mempool.space/testnet4/docs/api/rest) and requires the same explicit broadcast flag and case selection described below.
 
 ## Ethereum and ERC-20
 

@@ -49,7 +49,7 @@ func TestRawTransactions(t *testing.T) {
 			broadcast: false,
 		},
 	}
-	runCases(t, cases)
+	runCases(t, cases, rawBTCCases())
 }
 
 type rawCase struct {

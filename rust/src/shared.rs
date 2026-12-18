@@ -17,7 +17,7 @@ pub fn owner(key: &PublicKey) -> Address {
 
 /// Accept raw SEC1 or DER SubjectPublicKeyInfo. These canonical headers
 /// require id-ecPublicKey, named curve secp256k1 and zero unused bits.
-pub fn owner_from_public_key(data: &[u8]) -> Result<Address, &'static str> {
+pub fn parse_public_key(data: &[u8]) -> Result<PublicKey, &'static str> {
     const COMPRESSED: &[u8] = b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00";
     const UNCOMPRESSED: &[u8] = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00";
     let point = match data.len() {
@@ -35,13 +35,20 @@ pub fn owner_from_public_key(data: &[u8]) -> Result<Address, &'static str> {
     ) {
         return Err("expected a secp256k1 SEC1 public key or DER SubjectPublicKeyInfo");
     }
-    let key = PublicKey::from_slice(point).map_err(|_| "invalid secp256k1 point")?;
-    Ok(owner(&key))
+    PublicKey::from_slice(point).map_err(|_| "invalid secp256k1 point")
+}
+
+pub fn owner_from_public_key(data: &[u8]) -> Result<Address, &'static str> {
+    Ok(owner(&parse_public_key(data)?))
+}
+
+pub fn load_public_key(input: &str) -> Result<PublicKey, Box<dyn std::error::Error>> {
+    Ok(parse_public_key(&load_signer_bytes(input)?)?)
 }
 
 /// Read Base64 DER, hex or @path to a binary public key.
 pub fn load_owner(input: &str) -> Result<Address, Box<dyn std::error::Error>> {
-    Ok(owner_from_public_key(&load_signer_bytes(input)?)?)
+    Ok(owner(&load_public_key(input)?))
 }
 
 // Public keys and DER signatures share the same input encodings.
@@ -162,15 +169,31 @@ pub fn load_signature(
     signature_hex: &str,
     signature_der: &str,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    Ok(
+        load_signature_for(hash, signature_hex, signature_der, |key| {
+            owner(key) == expected
+        })?
+        .1,
+    )
+}
+
+/// Match the recovered key against the chain's owner rule.
+/// The returned signature is R || S || recovery ID.
+pub fn load_signature_for(
+    hash: [u8; 32],
+    signature_hex: &str,
+    signature_der: &str,
+    matches: impl Fn(&PublicKey) -> bool,
+) -> Result<(PublicKey, Vec<u8>), Box<dyn std::error::Error>> {
     if signature_hex.is_empty() == signature_der.is_empty() {
         return Err("supply exactly one of signature_hex and signature_der".into());
     }
     if !signature_hex.is_empty() {
         let sig = hex::decode(signature_hex)?;
-        if !verify(expected, hash, &sig, false) {
-            return Err("invalid R || S || recovery ID for this owner and digest".into());
-        }
-        return Ok(sig);
+        let key = recover_key(hash, &sig, false)
+            .filter(&matches)
+            .ok_or("invalid R || S || recovery ID for this owner and digest")?;
+        return Ok((key, sig));
     }
 
     let data = load_signer_bytes(signature_der)?;
@@ -182,20 +205,24 @@ pub fn load_signature(
     sig.push(0);
     for id in 0..=1 {
         sig[64] = id;
-        if verify(expected, hash, &sig, true) {
-            return Ok(sig);
+        if let Some(key) = recover_key(hash, &sig, true).filter(&matches) {
+            return Ok((key, sig));
         }
     }
     Err("DER signature does not match this owner and digest".into())
 }
 
 pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool) -> bool {
+    recover_key(hash, sig, low_s).is_some_and(|key| owner(&key) == expected)
+}
+
+fn recover_key(hash: [u8; 32], sig: &[u8], low_s: bool) -> Option<PublicKey> {
     if sig.len() != 65 || sig[64] > 1 {
-        return false;
+        return None;
     }
     let id = RecoveryId::try_from(i32::from(sig[64])).unwrap();
     let Ok(signature) = RecoverableSignature::from_compact(&sig[..64], id) else {
-        return false;
+        return None;
     };
     // Ethereum allows only the smaller of the two equivalent S values.
     if low_s {
@@ -203,14 +230,12 @@ pub(crate) fn verify(expected: Address, hash: [u8; 32], sig: &[u8], low_s: bool)
         let mut normalized = original;
         normalized.normalize_s();
         if normalized != original {
-            return false;
+            return None;
         }
     }
-    // Recovery can succeed for an unrelated digest. The recovered address
-    // must equal the account that authorized this particular transaction.
     Secp256k1::verification_only()
         .recover_ecdsa(Message::from_digest(hash), &signature)
-        .is_ok_and(|key| owner(&key) == expected)
+        .ok()
 }
 
 /// Sign a precomputed digest and return R, S and the recovery bit.
