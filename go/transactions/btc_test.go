@@ -16,8 +16,8 @@ import (
 
 // Fake outpoints. Enter every amount in satoshis, including change and fee.
 // LockTime is a block height or Unix seconds (0 disables it). Sequence is per input.
-func btcCases() []btcCase {
-	return []btcCase{
+func TestBTCTransactions(t *testing.T) {
+	runCases(t, []btcCase{
 		{
 			name:   "btc-p2wpkh",
 			params: btc.Params{Network: &chaincfg.TestNet4Params, LockTime: 0, FeeSat: 1_000},
@@ -54,12 +54,12 @@ func btcCases() []btcCase {
 			signers:   []btcSigner{{fixture: bob, signature: signature{signWithFixture: true}}},
 			broadcast: false,
 		},
-	}
+	})
 }
 
 // Paste a Base64 or hex PSBT. Leave signers empty to inspect any input count.
-func rawBTCCases() []btcCase {
-	return []btcCase{
+func TestBTCRawTransactions(t *testing.T) {
+	runCases(t, []btcCase{
 		{
 			name:      "raw-btc-p2wpkh",
 			params:    btc.Params{Network: &chaincfg.TestNet4Params},
@@ -77,7 +77,7 @@ func rawBTCCases() []btcCase {
 			}},
 			broadcast: false,
 		},
-	}
+	})
 }
 
 type btcSigner struct {

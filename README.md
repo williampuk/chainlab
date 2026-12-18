@@ -49,26 +49,26 @@ For a real testnet submission, check balances, contract address, token decimals 
 
 ## Transaction utility
 
-Each chain has one editable file per language. The first table builds transactions from a call and network parameters. The second table loads saved transaction bytes or PSBTs.
+Open the chain file, edit a row and use your editor’s **Run Test** action beside that table. Each test runs only the table in its own chain file. In Rust, run `transactions()` to build transactions or `raw_transactions()` to load saved bytes or PSBTs. Go includes the chain in each test name.
 
 | Chain | Go | Rust |
 | --- | --- | --- |
-| ETH and ERC-20 | [eth_test.go](go/transactions/eth_test.go) | [eth.rs](rust/tests/transactions/eth.rs) |
-| TRON and TRC-20 | [tron_test.go](go/transactions/tron_test.go) | [tron.rs](rust/tests/transactions/tron.rs) |
-| [Bitcoin PSBTs](#bitcoin-psbts) | [btc_test.go](go/transactions/btc_test.go) | [btc.rs](rust/tests/transactions/btc.rs) |
+| ETH and ERC-20 | [eth_test.go](go/transactions/eth_test.go) · `TestETHTransactions` / `TestETHRawTransactions` | [eth.rs](rust/tests/transactions/eth.rs) |
+| TRON and TRC-20 | [tron_test.go](go/transactions/tron_test.go) · `TestTRONTransactions` / `TestTRONRawTransactions` | [tron.rs](rust/tests/transactions/tron.rs) |
+| [Bitcoin PSBTs](#bitcoin-psbts) | [btc_test.go](go/transactions/btc_test.go) · `TestBTCTransactions` / `TestBTCRawTransactions` | [btc.rs](rust/tests/transactions/btc.rs) |
 
-Copy a row in the chain's file and give it a unique name. Set its signer, call, network parameters, signature and broadcast flag. Each row is independent. The [Go runner](go/transactions/transactions_test.go) and [Rust runner](rust/tests/transactions.rs) select rows across all three chains. The regression vectors and `check_testnets.py` are separate.
+Copy a row in the chain's file and give it a unique name. Set its signer, call, network parameters, signature and broadcast flag. Each row is independent. Set `CHAINLAB_CASE` to the exact row name to run just that row, or leave it unset to run the whole table offline. The regression vectors and `check_testnets.py` are separate.
 
 ### Build a transaction
 
 Run a single example from the repository root. With the checked-in settings these commands only print the signing input.
 
 ```sh
-(cd go && CHAINLAB_CASE=tron-native go test -count=1 -v -run '^TestTransactions$' ./transactions)
-(cd rust && CHAINLAB_CASE=tron-native cargo test --locked --test transactions transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=tron-native go test -count=1 -v -run '^TestTRONTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=tron-native cargo test --locked --test transactions tron::transactions -- --exact --nocapture)
 ```
 
-Replace `tron-native` with `eth-native`, `eth-transfer`, `tron-approve` or another row name. Omit `CHAINLAB_CASE` to inspect all rows offline. Address and amount literals are parsed when constructing the table, so keep them valid in every row.
+For another TRON row, replace `tron-native` with its name. For ETH, use `TestETHTransactions` or `eth::transactions` and an ETH row such as `eth-transfer`. Address and amount literals are parsed when constructing the selected table, so keep them valid in every row.
 
 | Action | Go row | Rust row |
 | --- | --- | --- |
@@ -86,11 +86,11 @@ Replace `tron-native` with `eth-native`, `eth-transfer`, `tron-approve` or anoth
 In the same chain file, copy a row from the second table. For ETH or TRON, set the signer and paste your transaction into `raw` in Go or `Payload::Raw(...)` in Rust. Use hex with optional `0x` or standard Base64 with or without padding. Leave the signature empty and `broadcast` false for inspection. No `Call` or `params` are needed.
 
 ```sh
-(cd go && CHAINLAB_CASE=raw-tron-native go test -count=1 -v -run '^TestRawTransactions$' ./transactions)
-(cd rust && CHAINLAB_CASE=raw-tron-native cargo test --locked --test transactions raw_transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=raw-tron-native go test -count=1 -v -run '^TestTRONRawTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=raw-tron-native cargo test --locked --test transactions tron::raw_transactions -- --exact --nocapture)
 ```
 
-You can also select `raw-eth-native`, `raw-eth-transfer` or `raw-tron-transfer`. The transfer examples sign locally with Alice. Omit `CHAINLAB_CASE` to run the raw table offline.
+Use `raw-tron-transfer` to sign locally with Alice. For ETH, run `TestETHRawTransactions` or `eth::raw_transactions` with `raw-eth-native` or `raw-eth-transfer`.
 
 | Network | Accepted bytes | Details to check |
 | --- | --- | --- |
@@ -149,10 +149,10 @@ Edit the BTC rows in [Go](go/transactions/btc_test.go) or [Rust](rust/tests/tran
 | Load a saved nested spend | `raw-btc-p2sh-p2wpkh` | Preview for external signing |
 
 ```sh
-(cd go && CHAINLAB_CASE=btc-p2wpkh go test -count=1 -v -run '^TestTransactions$' ./transactions)
-(cd rust && CHAINLAB_CASE=btc-p2wpkh cargo test --locked --test transactions transactions -- --exact --nocapture)
-(cd go && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh go test -count=1 -v -run '^TestRawTransactions$' ./transactions)
-(cd rust && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh cargo test --locked --test transactions raw_transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=btc-p2wpkh go test -count=1 -v -run '^TestBTCTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=btc-p2wpkh cargo test --locked --test transactions btc::transactions -- --exact --nocapture)
+(cd go && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh go test -count=1 -v -run '^TestBTCRawTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=raw-btc-p2sh-p2wpkh cargo test --locked --test transactions btc::raw_transactions -- --exact --nocapture)
 ```
 
 ### Build or inspect a payment

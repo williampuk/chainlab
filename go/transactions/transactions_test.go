@@ -5,32 +5,13 @@ import (
 	"testing"
 )
 
-// Edit the builder and saved transaction rows in eth_test.go, tron_test.go or btc_test.go.
-func TestTransactions(t *testing.T) {
-	runCases(t, ethCases(t), tronCases(t), btcCases())
-}
-
-func TestRawTransactions(t *testing.T) {
-	runCases(t, rawETHCases(), rawTRONCases(), rawBTCCases())
-}
-
 type namedCase interface {
 	caseName() string
 	run(*testing.T, bool)
 }
 
-func runCases(t *testing.T, eth []ethCase, tron []tronCase, btc []btcCase) {
+func runCases[T namedCase](t *testing.T, cases []T) {
 	t.Helper()
-	cases := make([]namedCase, 0, len(eth)+len(tron)+len(btc))
-	for _, row := range eth {
-		cases = append(cases, row)
-	}
-	for _, row := range tron {
-		cases = append(cases, row)
-	}
-	for _, row := range btc {
-		cases = append(cases, row)
-	}
 	selected := os.Getenv("CHAINLAB_CASE")
 	seen := make(map[string]bool)
 	for _, tc := range cases {

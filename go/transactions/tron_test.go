@@ -17,8 +17,8 @@ import (
 // Leave publicKey empty to use owner. Leave signature empty for a preview.
 // Use signature{der: "..."} or signature{hex: "..."} to verify instead.
 // Broadcasting requires both broadcast: true and an exact CHAINLAB_CASE.
-func tronCases(t *testing.T) []tronCase {
-	return []tronCase{
+func TestTRONTransactions(t *testing.T) {
+	runCases(t, []tronCase{
 		{
 			name:      "tron-native",
 			signer:    signer{publicKey: "", owner: "0000000000000000000000000000000000000001"},
@@ -113,15 +113,15 @@ func tronCases(t *testing.T) []tronCase {
 				feeLimitSun: 100_000_000,
 			},
 		},
-	}
+	})
 }
 
 // Paste raw_to_sign_hex or bytes in hex (optional 0x) or standard Base64.
 // TRON also accepts the unsigned envelope. Its timestamp and expiration stay fixed.
 // For signed bytes leave signature empty. For unsigned input use the same options
-// as TestTransactions, including signature{der: "..."} and signer{publicKey: "..."}.
-func rawTRONCases() []tronCase {
-	return []tronCase{
+// as TestTRONTransactions, including signature{der: "..."} and signer{publicKey: "..."}.
+func TestTRONRawTransactions(t *testing.T) {
+	runCases(t, []tronCase{
 		{
 			name:      "raw-tron-native",
 			raw:       "CgK/8iIIMfLmHQBM7U1AkPb/lac0WmcIARJjCi10eXBlLmdvb2dsZWFwaXMuY29tL3Byb3RvY29sLlRyYW5zZmVyQ29udHJhY3QSMgoVQQAAAAAAAAAAAAAAAAAAAAAAAAABEhVBAAAAAAAAAAAAAAAAAAAAAAAAAAIYwIQ9cLCh/JWnNA==",
@@ -137,7 +137,7 @@ func rawTRONCases() []tronCase {
 			signature: signature{signWithFixture: true},
 			broadcast: false,
 		},
-	}
+	})
 }
 
 type tronCase struct {

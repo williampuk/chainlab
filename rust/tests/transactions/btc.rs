@@ -1,5 +1,5 @@
 use super::{
-    Result,
+    NamedCase, Result, run_cases,
     signing::{ALICE, BOB, Signature, decode_raw},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -13,8 +13,9 @@ use sha2::{Digest, Sha256};
 
 // Fake outpoints. Enter all amounts in satoshis, including change and fee.
 // lock_time is a block height or Unix seconds (0 disables it). Sequence is per input.
-pub fn cases() -> Vec<Case> {
-    vec![
+#[test]
+fn transactions() -> Result<()> {
+    run_cases(vec![
         Case {
             name: "btc-p2wpkh",
             network: Network::Testnet4,
@@ -78,12 +79,13 @@ pub fn cases() -> Vec<Case> {
             signers: vec![(Key::Fixture(BOB), Signature::SignWithFixture)],
             broadcast: false,
         },
-    ]
+    ])
 }
 
 // Paste a Base64 or hex PSBT. Leave signers empty to inspect any input count.
-pub fn raw_cases() -> Vec<Case> {
-    vec![
+#[test]
+fn raw_transactions() -> Result<()> {
+    run_cases(vec![
         Case {
             name: "raw-btc-p2wpkh",
             network: Network::Testnet4,
@@ -105,11 +107,11 @@ pub fn raw_cases() -> Vec<Case> {
             )],
             broadcast: false,
         },
-    ]
+    ])
 }
 
-pub struct Case {
-    pub name: &'static str,
+struct Case {
+    name: &'static str,
     network: Network,
     payload: Payload,
     signers: Vec<(Key, Signature)>, // In input order. Use (Key::External(""), Signature::None) to skip one.
@@ -140,8 +142,12 @@ impl Key {
     }
 }
 
-impl Case {
-    pub fn run(mut self, selected: bool) -> Result<()> {
+impl NamedCase for Case {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn run(mut self, selected: bool) -> Result<()> {
         let network = self.network;
         let mut tx = match self.payload {
             Payload::Raw(raw) => Transaction::decode(&decode_raw(raw)?)?,

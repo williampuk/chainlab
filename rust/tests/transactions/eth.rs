@@ -1,6 +1,7 @@
 use super::{
-    Result,
+    NamedCase, Result,
     broadcast::Network,
+    run_cases,
     signing::{
         ALICE, AccountCase, BOB, Payload, Signature, Signer, decode_raw, print_input, print_signed,
     },
@@ -16,8 +17,9 @@ use chainlab::{
 // Leave public_key empty to use owner. Use Signature::None for a preview,
 // Signature::Der("...".into()) or Signature::Hex("...".into()) to verify.
 // Broadcasting requires both broadcast: true and an exact CHAINLAB_CASE.
-pub fn cases() -> Vec<Case> {
-    vec![
+#[test]
+fn transactions() -> Result<()> {
+    run_cases(vec![
         Case {
             name: "eth-native",
             signer: Signer::External {
@@ -131,14 +133,15 @@ pub fn cases() -> Vec<Case> {
                 },
             },
         },
-    ]
+    ])
 }
 
 // Paste raw_to_sign_hex or bytes in hex (optional 0x) or standard Base64.
 // Leave Signature::None for signed bytes. All signer and signature options
-// from cases() are available for unsigned input.
-pub fn raw_cases() -> Vec<Case> {
-    vec![
+// from transactions() are available for unsigned input.
+#[test]
+fn raw_transactions() -> Result<()> {
+    run_cases(vec![
         Case {
             name: "raw-eth-native",
             payload: Payload::Raw(
@@ -160,13 +163,17 @@ pub fn raw_cases() -> Vec<Case> {
             signature: Signature::SignWithFixture,
             broadcast: false,
         },
-    ]
+    ])
 }
 
-pub type Case = AccountCase<eth::Params>;
+type Case = AccountCase<eth::Params>;
 
-impl Case {
-    pub fn run(self, selected: bool) -> Result<()> {
+impl NamedCase for Case {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn run(self, selected: bool) -> Result<()> {
         let (owner, key) = self.signer.resolve(eth::parse_address)?;
         let (tx, signature) = match self.payload {
             Payload::Raw(raw) => {

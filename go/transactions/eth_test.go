@@ -13,8 +13,8 @@ import (
 // Leave publicKey empty to use owner. Leave signature empty for a preview.
 // Use signature{der: "..."} or signature{hex: "..."} to verify instead.
 // Broadcasting requires both broadcast: true and an exact CHAINLAB_CASE.
-func ethCases(t *testing.T) []ethCase {
-	return []ethCase{
+func TestETHTransactions(t *testing.T) {
+	runCases(t, []ethCase{
 		{
 			name:      "eth-native",
 			signer:    signer{publicKey: "", owner: "0000000000000000000000000000000000000001"},
@@ -85,14 +85,14 @@ func ethCases(t *testing.T) []ethCase {
 			},
 			params: eth.Params{Nonce: 9, GasPrice: 20_000_000_000, GasLimit: 100_000}, // gas price in wei
 		},
-	}
+	})
 }
 
 // Paste raw_to_sign_hex or bytes in hex (optional 0x) or standard Base64.
 // For signed bytes leave signature empty. For unsigned input use the same options
-// as TestTransactions, including signature{der: "..."} and signer{publicKey: "..."}.
-func rawETHCases() []ethCase {
-	return []ethCase{
+// as TestETHTransactions, including signature{der: "..."} and signer{publicKey: "..."}.
+func TestETHRawTransactions(t *testing.T) {
+	runCases(t, []ethCase{
 		{
 			name:      "raw-eth-native",
 			raw:       "0xef098504a817c800825208940000000000000000000000000000000000000002880de0b6b3a76400008083aa36a78080",
@@ -108,7 +108,7 @@ func rawETHCases() []ethCase {
 			signature: signature{signWithFixture: true},
 			broadcast: false,
 		},
-	}
+	})
 }
 
 type ethCase struct {
