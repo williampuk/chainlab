@@ -2,6 +2,7 @@
 package eth
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -88,6 +89,10 @@ func encode(owner Address, c Call, chain uint64, p Params) (*Transaction, error)
 		Nonce: p.Nonce, GasPrice: new(big.Int).SetUint64(p.GasPrice), Gas: p.GasLimit,
 		To: &dest, Value: value, Data: data,
 	}
+	return prepare(owner, legacy, chain)
+}
+
+func prepare(owner Address, legacy *types.LegacyTx, chain uint64) (*Transaction, error) {
 	signer := types.NewEIP155Signer(new(big.Int).SetUint64(chain))
 	tx := types.NewTx(legacy)
 	// Geth exposes the signing hash directly. To also show the EIP-155
@@ -101,6 +106,42 @@ func encode(owner Address, c Call, chain uint64, p Params) (*Transaction, error)
 	return t.render(nil)
 }
 
+// DecodeSepolia accepts the EIP-155 signing payload or a signed legacy transaction.
+// Return the unsigned view and, if present, the verified embedded signature.
+func DecodeSepolia(owner Address, input []byte) (*Transaction, []byte, error) {
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(input); err != nil {
+		return nil, nil, err
+	}
+	if tx.Type() != types.LegacyTxType || tx.To() == nil {
+		return nil, nil, errors.New("expected a legacy Ethereum transfer or contract call")
+	}
+	const chain = 11_155_111
+	unsigned, err := prepare(owner, &types.LegacyTx{
+		Nonce: tx.Nonce(), GasPrice: tx.GasPrice(), Gas: tx.Gas(),
+		To: tx.To(), Value: tx.Value(), Data: tx.Data(),
+	}, chain)
+	if err != nil {
+		return nil, nil, err
+	}
+	if bytes.Equal(input, unsigned.Bytes) {
+		return unsigned, nil, nil
+	}
+	v, r, s := tx.RawSignatureValues()
+	if !v.IsUint64() || v.Uint64()-2*chain-35 > 1 || r.BitLen() > 256 || s.BitLen() > 256 {
+		return nil, nil, errors.New("expected a Sepolia EIP-155 transaction")
+	}
+	sig := make([]byte, 65)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:64])
+	sig[64] = byte(v.Uint64() - 2*chain - 35)
+	signed, err := unsigned.WithSignature(sig)
+	if err != nil || !bytes.Equal(signed.Bytes, input) {
+		return nil, nil, errors.New("invalid signed Sepolia transaction for this owner")
+	}
+	return unsigned, sig, nil
+}
+
 func (t Transaction) render(sig []byte) (*Transaction, error) {
 	x := hex.EncodeToString
 	tx := t.tx
@@ -109,6 +150,10 @@ func (t Transaction) render(sig []byte) (*Transaction, error) {
 		"nonce": x(new(big.Int).SetUint64(tx.Nonce()).Bytes()), "gasPrice": x(tx.GasPrice().Bytes()),
 		"gas": x(new(big.Int).SetUint64(tx.Gas()).Bytes()), "to": x(tx.To().Bytes()),
 		"value": x(tx.Value().Bytes()), "data": x(tx.Data()),
+		"nonce_decimal": tx.Nonce(), "gas_limit": tx.Gas(), "gas_price_wei": tx.GasPrice().String(), "value_wei": tx.Value().String(),
+	}
+	if args := shared.TokenArguments(tx.Data()); args != nil {
+		view["decoded_call"] = args
 	}
 	if sig != nil {
 		signed, err := tx.WithSignature(t.signer, sig)

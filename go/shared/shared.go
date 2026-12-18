@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -86,6 +87,36 @@ func (c Call) Calldata() ([]byte, error) {
 	default:
 		return nil, errors.New("unknown method")
 	}
+}
+
+// TokenArguments describes an exact ABI match for inspection. A matching
+// selector alone cannot establish what a deployed contract actually does.
+func TokenArguments(data []byte) map[string]string {
+	method, err := tokenABI.MethodById(data)
+	if err != nil {
+		return nil
+	}
+	values, err := method.Inputs.Unpack(data[4:])
+	if err != nil {
+		return nil
+	}
+	encoded, err := method.Inputs.Pack(values...)
+	if err != nil || !bytes.Equal(encoded, data[4:]) {
+		return nil
+	}
+	fields := map[string]string{
+		"method":            method.Name,
+		"amount_base_units": values[len(values)-1].(*big.Int).String(),
+	}
+	if len(values) == 3 {
+		fields["from"] = hex.EncodeToString(values[0].(common.Address).Bytes())
+	}
+	target := "recipient"
+	if method.Name == "approve" || method.Name == "approveFrom" {
+		target = "spender"
+	}
+	fields[target] = hex.EncodeToString(values[len(values)-2].(common.Address).Bytes())
+	return fields
 }
 
 // LoadSignature accepts either recoverable hex or a DER signature in Base64,

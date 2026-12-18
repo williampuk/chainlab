@@ -124,6 +124,36 @@ impl Call {
     }
 }
 
+/// Show exact matches against the example ABI. This cannot establish what a
+/// deployed contract actually does.
+pub(crate) fn token_arguments(data: &[u8]) -> Option<serde_json::Value> {
+    use serde_json::json;
+    fn decode<T: SolCall>(data: &[u8]) -> Option<T> {
+        let call = T::abi_decode_validate(data).ok()?;
+        (call.abi_encode() == data).then_some(call)
+    }
+    let selector: [u8; 4] = data.get(..4)?.try_into().ok()?;
+    Some(match selector {
+        transferCall::SELECTOR => {
+            let c = decode::<transferCall>(data)?;
+            json!({"method":"transfer", "recipient":hex::encode(c.to), "amount_base_units":c.amount.to_string()})
+        }
+        approveCall::SELECTOR => {
+            let c = decode::<approveCall>(data)?;
+            json!({"method":"approve", "spender":hex::encode(c.spender), "amount_base_units":c.amount.to_string()})
+        }
+        transferFromCall::SELECTOR => {
+            let c = decode::<transferFromCall>(data)?;
+            json!({"method":"transferFrom", "from":hex::encode(c.from), "recipient":hex::encode(c.to), "amount_base_units":c.amount.to_string()})
+        }
+        approveFromCall::SELECTOR => {
+            let c = decode::<approveFromCall>(data)?;
+            json!({"method":"approveFrom", "from":hex::encode(c.from), "spender":hex::encode(c.spender), "amount_base_units":c.amount.to_string()})
+        }
+        _ => return None,
+    })
+}
+
 /// Supply either recoverable hex or a DER signature in Base64, hex or a binary
 /// @path. Use the exact transaction digest sent to the signer.
 pub fn load_signature(

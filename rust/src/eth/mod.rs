@@ -1,7 +1,7 @@
 //! Offline legacy Ethereum transactions with EIP-155 replay protection.
 use crate::shared;
 pub use crate::shared::{Address, Call, Method, owner};
-use alloy_consensus::{SignableTransaction, TxLegacy};
+use alloy_consensus::{SignableTransaction, TxLegacy, transaction::RlpEcdsaDecodableTx};
 use alloy_primitives::{Signature, TxKind, U256, to_eip155_v};
 use secp256k1::SecretKey;
 use serde_json::{Value, json};
@@ -87,6 +87,10 @@ impl Transaction {
             value,
             input: data.into(),
         };
+        Ok(Self::prepare(owner, tx))
+    }
+
+    fn prepare(owner: Address, tx: TxLegacy) -> Self {
         let mut result = Self {
             owner,
             bytes: tx.encoded_for_signing(),
@@ -95,12 +99,39 @@ impl Transaction {
             json: Value::Null,
         };
         result.json = result.description();
-        Ok(result)
+        result
+    }
+
+    /// Return the signing payload and any verified signature from legacy Sepolia RLP.
+    pub fn decode_sepolia(
+        owner: Address,
+        input: &[u8],
+    ) -> Result<(Self, Option<Vec<u8>>), &'static str> {
+        // Alloy also accepts nonzero r/s in the unsigned decoder. Require an
+        // exact signing payload before treating the seventh field as chain ID.
+        let tx: TxLegacy = alloy_rlp::decode_exact(input).map_err(|_| "invalid legacy RLP")?;
+        if tx.to.is_create() {
+            return Err("expected an Ethereum transfer or contract call");
+        }
+        if tx.chain_id == Some(11_155_111) && tx.encoded_for_signing() == input {
+            return Ok((Self::prepare(owner, tx), None));
+        }
+        let (tx, signature) = TxLegacy::rlp_decode_with_signature(&mut &input[..])
+            .map_err(|_| "invalid signed legacy transaction")?;
+        if tx.chain_id != Some(11_155_111) {
+            return Err("expected a Sepolia EIP-155 transaction");
+        }
+        let unsigned = Self::prepare(owner, tx);
+        let sig = signature.as_rsy().to_vec();
+        if unsigned.with_signature(&sig)?.bytes != input {
+            return Err("signed Sepolia bytes changed during decoding");
+        }
+        Ok((unsigned, Some(sig)))
     }
 
     fn description(&self) -> Value {
         let tx = &self.tx;
-        json!({
+        let mut view = json!({
             "chainId": tx.chain_id, "from": hex::encode(self.owner), "signingHash": hex::encode(self.hash),
             "nonce": hex::encode(U256::from(tx.nonce).to_be_bytes_trimmed_vec()),
             "gasPrice": hex::encode(U256::from(tx.gas_price).to_be_bytes_trimmed_vec()),
@@ -108,7 +139,13 @@ impl Transaction {
             "to": hex::encode(tx.to.to().expect("transfer destination")),
             "value": hex::encode(tx.value.to_be_bytes_trimmed_vec()),
             "data": hex::encode(&tx.input),
-        })
+            "nonce_decimal": tx.nonce, "gas_limit": tx.gas_limit,
+            "gas_price_wei": tx.gas_price.to_string(), "value_wei": tx.value.to_string(),
+        });
+        if let Some(args) = shared::token_arguments(&tx.input) {
+            view["decoded_call"] = args;
+        }
+        view
     }
 
     /// Recover the signer from the signature and compare it with the original owner.

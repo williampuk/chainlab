@@ -70,6 +70,28 @@ Replace `tron-native` with `eth-native`, `eth-transfer`, `tron-approve` or anoth
 
 **Never fund the public fixture accounts.** Both languages derive identical keypairs for Alice and Bob. Leave private keys with your own signer for real transactions.
 
+### Inspect or sign saved transaction bytes
+
+Use [Go `TestRawTransactions`](go/transactions/raw_transactions_test.go) or [Rust `raw_transactions`](rust/tests/transactions.rs). Copy a row, choose the network and signer, and paste your transaction into `raw`. Accepts hex with optional `0x` or standard Base64 with or without padding. Leave the signature empty and `broadcast` false for inspection. No `Call` or `params` are needed.
+
+```sh
+(cd go && CHAINLAB_CASE=raw-tron-native go test -count=1 -v -run '^TestRawTransactions$' ./transactions)
+(cd rust && CHAINLAB_CASE=raw-tron-native cargo test --locked --test transactions raw_transactions -- --exact --nocapture)
+```
+
+You can also select `raw-eth-native`, `raw-eth-transfer` or `raw-tron-transfer`. The transfer examples sign locally with Alice. Omit `CHAINLAB_CASE` to run the raw table offline.
+
+| Network | Accepted bytes | Details to check |
+| --- | --- | --- |
+| Sepolia | Legacy EIP-155 signing payload (`raw_to_sign_hex`) or signed transaction (`bytes`) | Chain ID, nonce, gas, wei value, destination and data. An unsigned payload has no sender, so the selected signer supplies it. |
+| Shasta | Inner protobuf `raw_data` (`raw_to_sign_hex`), unsigned envelope or signed `bytes` | Owner, block reference, Unix timestamp and expiration in ms, amount or fee limit in sun. Supports single-owner TRX transfers and contract calls without attached funds. |
+
+For matching token calls, `decoded_call` shows the method, recipient or spender, optional source and decimal amount in base units. Check the contract address and ABI before signing. The original calldata stays visible.
+
+Unsigned input uses the same signature options as the builder table. For signed bytes, keep `signature{}` in Go or `Signature::None` in Rust. The utility verifies the embedded signature against the selected owner and rejects a second signature. Submission still requires `broadcast: true` and the exact `CHAINLAB_CASE`.
+
+TRON stores only part of the reference block ID and has no embedded chain ID. Confirm the block came from Shasta before submission. The raw utility preserves the original times, even after expiration. Use the builder table to refresh an expired transaction and sign it again.
+
 ### Transaction details
 
 | Network | Parameters | Accepted address |

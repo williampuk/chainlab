@@ -2,6 +2,7 @@
 package tron
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,6 +46,7 @@ type Transaction struct {
 	raw         *core.TransactionRaw
 	rawHex      string
 	description object
+	arguments   map[string]string
 }
 
 // Build fixes the block reference and clock for reproducible tests.
@@ -76,10 +78,8 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 	raw := &core.TransactionRaw{
 		RefBlockBytes: ref, RefBlockHash: block, Timestamp: now, Expiration: expiration,
 	}
-	x := hex.EncodeToString
 	var payload proto.Message
 	contract := &core.Transaction_Contract{}
-	value := object{"owner_address": x(tron(owner))}
 	if c.Method == Native {
 		if c.Amount == nil || c.Amount.IsZero() || c.Amount.CmpUint64(math.MaxInt64) > 0 {
 			return nil, errors.New("expected a positive TRX amount that fits in int64 sun")
@@ -87,7 +87,6 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 		amount := int64(c.Amount.Uint64())
 		contract.Type = core.Transaction_Contract_TransferContract
 		payload = &core.TransferContract{OwnerAddress: tron(owner), ToAddress: tron(c.To), Amount: amount}
-		value["to_address"], value["amount"] = x(tron(c.To)), amount
 	} else {
 		data, err := c.Calldata()
 		if err != nil {
@@ -96,7 +95,6 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 		contract.Type = core.Transaction_Contract_TriggerSmartContract
 		payload = &core.TriggerSmartContract{OwnerAddress: tron(owner), ContractAddress: tron(c.Token), Data: data}
 		raw.FeeLimit = fee
-		value["contract_address"], value["data"] = x(tron(c.Token)), x(data)
 	}
 	param, err := anypb.New(payload)
 	if err != nil {
@@ -104,6 +102,32 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 	}
 	contract.Parameter = param
 	raw.Contract = []*core.Transaction_Contract{contract}
+	return prepare(owner, raw, payload)
+}
+
+func prepare(owner Address, raw *core.TransactionRaw, payload proto.Message) (*Transaction, error) {
+	x := hex.EncodeToString
+	contract := raw.Contract[0]
+	value := object{"owner_address": x(tron(owner))}
+	var arguments map[string]string
+	switch p := payload.(type) {
+	case *core.TransferContract:
+		if !bytes.Equal(p.OwnerAddress, tron(owner)) || len(p.ToAddress) != 21 || p.ToAddress[0] != address.TronBytePrefix || p.Amount <= 0 {
+			return nil, errors.New("invalid TRX transfer or mismatched owner")
+		}
+		value["to_address"], value["amount"] = x(p.ToAddress), p.Amount
+	case *core.TriggerSmartContract:
+		if !bytes.Equal(p.OwnerAddress, tron(owner)) || len(p.ContractAddress) != 21 || p.ContractAddress[0] != address.TronBytePrefix {
+			return nil, errors.New("invalid contract address or mismatched owner")
+		}
+		if p.CallValue != 0 || p.CallTokenValue != 0 || p.TokenId != 0 {
+			return nil, errors.New("TRON calls with attached funds are unsupported")
+		}
+		value["contract_address"], value["data"] = x(p.ContractAddress), x(p.Data)
+		arguments = shared.TokenArguments(p.Data)
+	default:
+		return nil, errors.New("unsupported TRON contract")
+	}
 	encoded, err := proto.Marshal(raw)
 	if err != nil {
 		return nil, err
@@ -111,19 +135,25 @@ func encode(owner Address, c Call, ref, block []byte, now, expiration, fee int64
 
 	// Keep the node-style hex view separate from protobuf's default JSON format.
 	desc := object{
-		"ref_block_bytes": x(ref), "ref_block_hash": x(block), "expiration": expiration, "timestamp": now,
-		"contract": []object{{"type": contract.Type.String(), "parameter": object{"type_url": param.TypeUrl, "value": value}}},
+		"ref_block_bytes": x(raw.RefBlockBytes), "ref_block_hash": x(raw.RefBlockHash), "expiration": raw.Expiration, "timestamp": raw.Timestamp,
+		"contract": []object{{"type": contract.Type.String(), "parameter": object{"type_url": contract.Parameter.TypeUrl, "value": value}}},
+	}
+	if len(raw.Data) != 0 {
+		desc["data"] = x(raw.Data)
 	}
 	if raw.FeeLimit != 0 {
 		desc["fee_limit"] = raw.FeeLimit
 	}
-	t := Transaction{owner: owner, raw: raw, rawHex: x(encoded), description: desc, Hash: sha256.Sum256(encoded)}
+	t := Transaction{owner: owner, raw: raw, rawHex: x(encoded), description: desc, arguments: arguments, Hash: sha256.Sum256(encoded)}
 	return t.render(nil)
 }
 
 func (t Transaction) render(sig []byte) (*Transaction, error) {
 	x := hex.EncodeToString
 	view := object{"visible": false, "txID": x(t.Hash[:]), "raw_data": t.description, "raw_data_hex": t.rawHex}
+	if t.arguments != nil {
+		view["decoded_call"] = t.arguments
+	}
 	tx := &core.Transaction{RawData: t.raw}
 	if sig != nil {
 		tx.Signature = [][]byte{sig}

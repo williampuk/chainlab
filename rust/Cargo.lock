@@ -911,6 +911,7 @@ version = "0.1.0"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
+ "alloy-rlp",
  "alloy-sol-types",
  "anychain-tron",
  "base64 0.22.1",

@@ -1,9 +1,12 @@
 //! Offline TRON examples for a single owner using the default permission.
 mod address;
+mod decode;
 pub use crate::shared::{Address, Call, Method, owner};
 pub use address::parse_address;
 use anychain_tron::{
-    TronTransactionParameters, protocol::Tron::Transaction as TronTransaction, trx,
+    TronTransactionParameters,
+    protocol::Tron::{Transaction as TronTransaction, transaction::Raw},
+    trx,
 };
 use protobuf::{EnumFull, Message};
 use secp256k1::SecretKey;
@@ -90,21 +93,14 @@ impl Transaction {
         fee: i64,
     ) -> Result<Self, &'static str> {
         let sender = tron(owner);
-        let (contract, value) = if let Some(data) = call.calldata() {
-            let token = tron(call.token);
-            let value = json!({"owner_address":sender, "contract_address":token, "data":hex::encode(&data)});
-            (trx::build_trigger_contract(&sender, &token, data), value)
+        let contract = if let Some(data) = call.calldata() {
+            trx::build_trigger_contract(&sender, &tron(call.token), data)
         } else {
             let amount = i64::try_from(call.amount)
                 .ok()
                 .filter(|&n| n > 0)
                 .ok_or("expected a positive TRX amount that fits in int64 sun")?;
-            let to = tron(call.to);
-            let value = json!({"owner_address":sender, "to_address":to, "amount":amount});
-            (
-                trx::build_transfer_contract(&sender, &to, &amount.to_string()),
-                value,
-            )
+            trx::build_transfer_contract(&sender, &tron(call.to), &amount.to_string())
         };
         let params = TronTransactionParameters {
             contract: contract.map_err(|_| "invalid TRON contract")?,
@@ -123,7 +119,14 @@ impl Transaction {
         let raw = params
             .to_transaction_raw()
             .map_err(|_| "invalid TRON transaction")?;
-        let contract = &params.contract;
+        Self::prepare(owner, raw)
+    }
+
+    fn prepare(owner: Address, raw: Raw) -> Result<Self, &'static str> {
+        let [contract] = raw.contract.as_slice() else {
+            return Err("expected one TRON contract");
+        };
+        let (value, arguments) = decode::contract_value(owner, contract)?;
         let kind = contract.type_.enum_value_or_default().descriptor();
         let mut desc = json!({
             "timestamp": raw.timestamp, "expiration": raw.expiration,
@@ -134,11 +137,17 @@ impl Transaction {
         if raw.fee_limit != 0 {
             desc["fee_limit"] = json!(raw.fee_limit);
         }
+        if !raw.data.is_empty() {
+            desc["data"] = json!(hex::encode(&raw.data));
+        }
         let encoded = raw
             .write_to_bytes()
             .map_err(|_| "cannot encode TRON raw data")?;
         let hash: [u8; 32] = Sha256::digest(&encoded).into();
-        let json = json!({"visible":false,"txID":hex::encode(hash),"raw_data_hex":hex::encode(encoded),"raw_data":desc});
+        let mut json = json!({"visible":false,"txID":hex::encode(hash),"raw_data_hex":hex::encode(encoded),"raw_data":desc});
+        if let Some(args) = arguments {
+            json["decoded_call"] = args;
+        }
         let tx = TronTransaction {
             raw_data: Some(raw).into(),
             ..Default::default()

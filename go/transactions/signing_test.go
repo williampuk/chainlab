@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -100,35 +101,45 @@ func (s signature) load(t *testing.T, owner shared.Address, key *secp.PrivateKey
 	return sig
 }
 
+func runCases[T interface {
+	caseName() string
+	run(*testing.T, bool)
+}](t *testing.T, cases []T) {
+	t.Helper()
+	selected := os.Getenv("CHAINLAB_CASE")
+	seen := make(map[string]bool)
+	for _, tc := range cases {
+		if tc.caseName() == "" || seen[tc.caseName()] {
+			t.Fatalf("empty or duplicate case name %q", tc.caseName())
+		}
+		seen[tc.caseName()] = true
+	}
+	if selected != "" && !seen[selected] {
+		t.Fatalf("no transaction matched CHAINLAB_CASE=%q", selected)
+	}
+	for _, tc := range cases {
+		if selected != "" && selected != tc.caseName() {
+			continue
+		}
+		t.Run(tc.caseName(), func(t *testing.T) {
+			tc.run(t, selected == tc.caseName())
+		})
+	}
+}
+
+func (c transactionCase) caseName() string { return c.name }
+
 func (c transactionCase) run(t *testing.T, selected bool) {
 	t.Helper()
-	var signedJSON json.RawMessage
-	var wire []byte
-	var network testnet
 	switch p := c.params.(type) {
 	case eth.Params:
-		network = sepolia
 		owner, key := c.signer.resolve(t, eth.ParseAddress)
 		tx, err := eth.BuildSepolia(owner, c.call, p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if [32]byte(shared.Keccak(tx.Bytes)) != tx.Hash {
-			t.Fatal("EIP-155 payload does not match digest")
-		}
-		t.Logf("owner=%x unsigned=%s\nraw_to_sign_hex=%x\nhash_algorithm=Keccak-256\nhash=%x", owner, tx.JSON, tx.Bytes, tx.Hash)
-		sig := c.signature.load(t, owner, key, tx.Hash)
-		if sig == nil {
-			t.Log("unsigned preview, skipping broadcast")
-			return
-		}
-		signed, err := tx.WithSignature(sig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		signedJSON, wire = signed.JSON, signed.Bytes
+		process(t, c.name, owner, key, tx, c.signature, c.broadcast, selected)
 	case shastaParams:
-		network = shasta
 		owner, key := c.signer.resolve(t, tron.ParseAddress)
 		id, err := hex.DecodeString(p.blockIDHex)
 		if err != nil || len(id) != 32 {
@@ -141,9 +152,40 @@ func (c transactionCase) run(t *testing.T, selected bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		process(t, c.name, owner, key, tx, c.signature, c.broadcast, selected)
+	default:
+		t.Fatalf("unsupported transaction params %T", p)
+	}
+}
+
+func process(t *testing.T, name string, owner shared.Address, key *secp.PrivateKey, tx any, signature signature, broadcast, selected bool) {
+	t.Helper()
+	var signedJSON json.RawMessage
+	var wire []byte
+	var network testnet
+	switch tx := tx.(type) {
+	case *eth.Transaction:
+		network = sepolia
+		if [32]byte(shared.Keccak(tx.Bytes)) != tx.Hash {
+			t.Fatal("EIP-155 payload does not match digest")
+		}
+		t.Logf("owner=%x unsigned=%s\nraw_to_sign_hex=%x\nhash_algorithm=Keccak-256\nhash=%x", owner, tx.JSON, tx.Bytes, tx.Hash)
+		sig := signature.load(t, owner, key, tx.Hash)
+		if sig == nil {
+			t.Log("unsigned preview, skipping broadcast")
+			return
+		}
+		signed, err := tx.WithSignature(sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedJSON, wire = signed.JSON, signed.Bytes
+	case *tron.Transaction:
+		network = shasta
 		// Only the serialized inner raw_data is hashed.
 		var view struct {
-			Raw string `json:"raw_data_hex"`
+			Raw  string                                `json:"raw_data_hex"`
+			Data struct{ Timestamp, Expiration int64 } `json:"raw_data"`
 		}
 		if err := json.Unmarshal(tx.JSON, &view); err != nil {
 			t.Fatal(err)
@@ -152,9 +194,9 @@ func (c transactionCase) run(t *testing.T, selected bool) {
 		if err != nil || sha256.Sum256(raw) != tx.Hash {
 			t.Fatal("TRON raw_data does not match digest")
 		}
-		t.Logf("timestamp_ms=%d\nexpiration_ms=%d", p.timestampMS, p.timestampMS+p.lifetimeMS)
+		t.Logf("timestamp_ms=%d\nexpiration_ms=%d", view.Data.Timestamp, view.Data.Expiration)
 		t.Logf("owner=%x unsigned=%s\nraw_to_sign_hex=%s\nhash_algorithm=SHA-256\nhash=%x", owner, tx.JSON, view.Raw, tx.Hash)
-		sig := c.signature.load(t, owner, key, tx.Hash)
+		sig := signature.load(t, owner, key, tx.Hash)
 		if sig == nil {
 			t.Log("unsigned preview, skipping broadcast")
 			return
@@ -165,14 +207,14 @@ func (c transactionCase) run(t *testing.T, selected bool) {
 		}
 		signedJSON, wire = signed.JSON, signed.Bytes
 	default:
-		t.Fatalf("unsupported transaction params %T", p)
+		t.Fatalf("unsupported transaction %T", tx)
 	}
 	t.Logf("signature_verified=true\nsigned=%s\nbytes=%x", signedJSON, wire)
-	if !c.broadcast {
+	if !broadcast {
 		return
 	}
 	if !selected {
-		t.Logf("broadcast skipped, select CHAINLAB_CASE=%s to submit", c.name)
+		t.Logf("broadcast skipped, select CHAINLAB_CASE=%s to submit", name)
 		return
 	}
 	var view struct{ TxID string }

@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 
 #[path = "transactions/broadcast.rs"]
 mod broadcast;
+#[path = "transactions/decode.rs"]
+mod decode;
+use broadcast::Network;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -233,23 +236,80 @@ fn transactions() -> Result<()> {
             },
         },
     ];
+    run_cases(cases, |c| c.name, Case::run)
+}
+
+// Paste raw_to_sign_hex or bytes in hex (optional 0x) or standard Base64.
+// TRON also accepts an unsigned envelope and keeps the original expiration.
+// Leave Signature::None for signed bytes. All signer and signature options
+// from transactions() are available for unsigned input.
+#[test]
+fn raw_transactions() -> Result<()> {
+    let cases = [
+        RawCase {
+            name: "raw-eth-native",
+            network: Network::Sepolia,
+            raw: "0xef098504a817c800825208940000000000000000000000000000000000000002880de0b6b3a76400008083aa36a78080",
+            signer: Signer::External {
+                public_key: "",
+                owner: "0000000000000000000000000000000000000001",
+            },
+            signature: Signature::None,
+            broadcast: false,
+        },
+        RawCase {
+            name: "raw-eth-transfer",
+            network: Network::Sepolia,
+            raw: "+G0JhQSoF8gAgwGGoJQAAAAAAAAAAAAAAAAAAAAAAAAAA4C4RKkFnLsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAyg6o2p4CA",
+            signer: Signer::Fixture(ALICE),
+            signature: Signature::SignWithFixture,
+            broadcast: false,
+        },
+        RawCase {
+            name: "raw-tron-native",
+            network: Network::Shasta,
+            raw: "CgK/8iIIMfLmHQBM7U1AkPb/lac0WmcIARJjCi10eXBlLmdvb2dsZWFwaXMuY29tL3Byb3RvY29sLlRyYW5zZmVyQ29udHJhY3QSMgoVQQAAAAAAAAAAAAAAAAAAAAAAAAABEhVBAAAAAAAAAAAAAAAAAAAAAAAAAAIYwIQ9cLCh/JWnNA==",
+            signer: Signer::External {
+                public_key: "",
+                owner: "0000000000000000000000000000000000000001",
+            },
+            signature: Signature::None,
+            broadcast: false,
+        },
+        RawCase {
+            name: "raw-tron-transfer",
+            network: Network::Shasta,
+            raw: "0a02bff2220831f2e61d004ced4d4090f6ff95a7345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a15412bb61520d97171dfa6f002026ac2261612cb773a12154100000000000000000000000000000000000000032244a9059cbb0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000003270b0a1fc95a734900180c2d72f",
+            signer: Signer::Fixture(ALICE),
+            signature: Signature::SignWithFixture,
+            broadcast: false,
+        },
+    ];
+    run_cases(cases, |c| c.name, RawCase::run)
+}
+
+fn run_cases<T, const N: usize>(
+    cases: [T; N],
+    name: fn(&T) -> &'static str,
+    run: fn(T, bool) -> Result<()>,
+) -> Result<()> {
     let selected = std::env::var("CHAINLAB_CASE").unwrap_or_default();
     let mut names = std::collections::HashSet::new();
     for case in &cases {
-        if case.name.is_empty() || !names.insert(case.name) {
-            return Err(format!("empty or duplicate case name {:?}", case.name).into());
+        if name(case).is_empty() || !names.insert(name(case)) {
+            return Err(format!("empty or duplicate case name {:?}", name(case)).into());
         }
     }
     if !selected.is_empty() && !names.contains(selected.as_str()) {
         return Err(format!("no transaction matched CHAINLAB_CASE={selected:?}").into());
     }
     for case in cases {
-        if !selected.is_empty() && selected != case.name {
+        if !selected.is_empty() && selected != name(&case) {
             continue;
         }
-        println!("case={}", case.name);
-        let explicit = selected == case.name;
-        case.run(explicit)?;
+        println!("case={}", name(&case));
+        let explicit = selected == name(&case);
+        run(case, explicit)?;
     }
     Ok(())
 }
@@ -350,28 +410,81 @@ impl Signature {
     }
 }
 
+struct RawCase {
+    name: &'static str,
+    network: Network,
+    raw: &'static str,
+    signer: Signer,
+    signature: Signature,
+    broadcast: bool,
+}
+
+fn decode_raw(input: &str) -> Result<Vec<u8>> {
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+    };
+    let text = input.split_whitespace().collect::<String>();
+    let bytes = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        hex::decode(hex)?
+    } else if let Ok(bytes) = hex::decode(&text) {
+        bytes
+    } else if text.ends_with('=') {
+        STANDARD.decode(text)?
+    } else {
+        STANDARD_NO_PAD.decode(text)?
+    };
+    if bytes.is_empty() {
+        return Err("empty raw transaction".into());
+    }
+    Ok(bytes)
+}
+
+enum Prepared {
+    Sepolia(eth::Transaction),
+    Shasta(tron::Transaction),
+}
+
+impl RawCase {
+    fn run(self, selected: bool) -> Result<()> {
+        let input = decode_raw(self.raw)?;
+        let (owner, key, tx, embedded) = match self.network {
+            Network::Sepolia => {
+                let (owner, key) = self.signer.resolve(eth::parse_address)?;
+                let (tx, sig) = eth::Transaction::decode_sepolia(owner, &input)?;
+                (owner, key, Prepared::Sepolia(tx), sig)
+            }
+            Network::Shasta => {
+                let (owner, key) = self.signer.resolve(tron::parse_address)?;
+                let (tx, sig) = tron::Transaction::decode(owner, &input)?;
+                (owner, key, Prepared::Shasta(tx), sig)
+            }
+        };
+        let signature = match (embedded, self.signature) {
+            (None, signature) => signature,
+            (Some(sig), Signature::None) => Signature::Hex(hex::encode(sig)),
+            (Some(_), _) => return Err("signed input already contains a signature".into()),
+        };
+        process(
+            self.name,
+            owner,
+            key,
+            tx,
+            signature,
+            self.broadcast,
+            selected,
+        )
+    }
+}
+
 impl Case {
     fn run(self, selected: bool) -> Result<()> {
-        use broadcast::Network;
-        let (network, json, wire) = match self.params {
+        let (owner, key, tx) = match self.params {
             Params::Sepolia(p) => {
                 let (owner, key) = self.signer.resolve(eth::parse_address)?;
                 let tx = eth::Transaction::build_sepolia(owner, self.call, p)?;
-                if alloy_primitives::keccak256(&tx.bytes).0 != tx.hash {
-                    return Err("EIP-155 payload does not match digest".into());
-                }
-                print_input(
-                    owner,
-                    &tx.json,
-                    &hex::encode(&tx.bytes),
-                    "Keccak-256",
-                    tx.hash,
-                );
-                let Some(sig) = self.signature.load(owner, key, tx.hash)? else {
-                    return Ok(());
-                };
-                let signed = tx.with_signature(&sig)?;
-                (Network::Sepolia, signed.json, signed.bytes)
+
+                (owner, key, Prepared::Sepolia(tx))
             }
             Params::Shasta {
                 block_id_hex,
@@ -395,43 +508,83 @@ impl Case {
                     lifetime_ms,
                     fee_limit_sun,
                 )?;
-                // Only the serialized inner raw_data is hashed.
-                let raw_hex = tx.json["raw_data_hex"]
-                    .as_str()
-                    .ok_or("missing raw_data_hex")?;
-                if Sha256::digest(hex::decode(raw_hex)?)[..] != tx.hash {
-                    return Err("TRON raw_data does not match digest".into());
-                }
-                println!(
-                    "timestamp_ms={timestamp_ms}\nexpiration_ms={}",
-                    tx.json["raw_data"]["expiration"]
-                );
-                print_input(owner, &tx.json, raw_hex, "SHA-256", tx.hash);
-                let Some(sig) = self.signature.load(owner, key, tx.hash)? else {
-                    return Ok(());
-                };
-                let signed = tx.with_signature(&sig)?;
-                (Network::Shasta, signed.json, signed.bytes)
+
+                (owner, key, Prepared::Shasta(tx))
             }
         };
-        println!(
-            "signature_verified=true\nsigned={json}\nbytes={}",
-            hex::encode(&wire)
-        );
-        if self.broadcast {
-            if !selected {
-                println!(
-                    "broadcast skipped, select CHAINLAB_CASE={} to submit",
-                    self.name
-                );
-                return Ok(());
-            }
-            let id = json["txID"].as_str().ok_or("missing transaction ID")?;
-            network.submit(&wire, id)?;
-            println!("broadcast_accepted=true txID={id}");
-        }
-        Ok(())
+        process(
+            self.name,
+            owner,
+            key,
+            tx,
+            self.signature,
+            self.broadcast,
+            selected,
+        )
     }
+}
+
+fn process(
+    name: &str,
+    owner: Address,
+    key: Option<SecretKey>,
+    tx: Prepared,
+    signature: Signature,
+    broadcast: bool,
+    selected: bool,
+) -> Result<()> {
+    let (network, json, wire) = match tx {
+        Prepared::Sepolia(tx) => {
+            if alloy_primitives::keccak256(&tx.bytes).0 != tx.hash {
+                return Err("EIP-155 payload does not match digest".into());
+            }
+            print_input(
+                owner,
+                &tx.json,
+                &hex::encode(&tx.bytes),
+                "Keccak-256",
+                tx.hash,
+            );
+            let Some(sig) = signature.load(owner, key, tx.hash)? else {
+                return Ok(());
+            };
+            let signed = tx.with_signature(&sig)?;
+            (Network::Sepolia, signed.json, signed.bytes)
+        }
+        Prepared::Shasta(tx) => {
+            // Only the serialized inner raw_data is hashed.
+            let raw_hex = tx.json["raw_data_hex"]
+                .as_str()
+                .ok_or("missing raw_data_hex")?;
+            if Sha256::digest(hex::decode(raw_hex)?)[..] != tx.hash {
+                return Err("TRON raw_data does not match digest".into());
+            }
+            println!(
+                "timestamp_ms={}\nexpiration_ms={}",
+                tx.json["raw_data"]["timestamp"], tx.json["raw_data"]["expiration"]
+            );
+            print_input(owner, &tx.json, raw_hex, "SHA-256", tx.hash);
+            let Some(sig) = signature.load(owner, key, tx.hash)? else {
+                return Ok(());
+            };
+            let signed = tx.with_signature(&sig)?;
+            (Network::Shasta, signed.json, signed.bytes)
+        }
+    };
+    println!(
+        "signature_verified=true\nsigned={json}\nbytes={}",
+        hex::encode(&wire)
+    );
+    if broadcast {
+        if !selected {
+            println!("broadcast skipped, select CHAINLAB_CASE={} to submit", name);
+            return Ok(());
+        }
+        let id = json["txID"].as_str().ok_or("missing transaction ID")?;
+        network.submit(&wire, id)?;
+        println!("broadcast_accepted=true txID={id}");
+    }
+    Ok(())
 }
 
 fn print_input(owner: Address, json: &Value, raw: &str, algorithm: &str, hash: [u8; 32]) {

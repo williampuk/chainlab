@@ -1,7 +1,6 @@
 package transactions
 
 import (
-	"os"
 	"testing"
 
 	"example.com/chainlab/eth"
@@ -183,23 +182,5 @@ func TestTransactions(t *testing.T) {
 			},
 		},
 	}
-	selected := os.Getenv("CHAINLAB_CASE")
-	seen := make(map[string]bool)
-	for _, tc := range cases {
-		if tc.name == "" || seen[tc.name] {
-			t.Fatalf("empty or duplicate case name %q", tc.name)
-		}
-		seen[tc.name] = true
-	}
-	if selected != "" && !seen[selected] {
-		t.Fatalf("no transaction matched CHAINLAB_CASE=%q", selected)
-	}
-	for _, tc := range cases {
-		if selected != "" && selected != tc.name {
-			continue
-		}
-		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, selected == tc.name)
-		})
-	}
+	runCases(t, cases)
 }
