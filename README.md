@@ -49,9 +49,17 @@ For a real testnet submission, check balances, contract address, token decimals 
 
 ## Transaction utility
 
-For BTC, see [Bitcoin PSBTs](#bitcoin-psbts) for the Go and Rust tables. The examples below use ETH and TRON.
+Each chain has one editable file per language. The first table builds transactions from a call and network parameters. The second table loads saved transaction bytes or PSBTs.
 
-Edit the table in [Go `TestTransactions`](go/transactions/transactions_test.go) or [Rust `transactions`](rust/tests/transactions.rs). Copy a row, give it a unique name and set its signer, call, network parameters, signature and broadcast flag. Each row is independent. The native examples use external signers and the token examples use two reproducible keypairs. The regression vectors and `check_testnets.py` are separate.
+| Chain | Go | Rust |
+| --- | --- | --- |
+| ETH and ERC-20 | [eth_test.go](go/transactions/eth_test.go) | [eth.rs](rust/tests/transactions/eth.rs) |
+| TRON and TRC-20 | [tron_test.go](go/transactions/tron_test.go) | [tron.rs](rust/tests/transactions/tron.rs) |
+| [Bitcoin PSBTs](#bitcoin-psbts) | [btc_test.go](go/transactions/btc_test.go) | [btc.rs](rust/tests/transactions/btc.rs) |
+
+Copy a row in the chain's file and give it a unique name. Set its signer, call, network parameters, signature and broadcast flag. Each row is independent. The [Go runner](go/transactions/transactions_test.go) and [Rust runner](rust/tests/transactions.rs) select rows across all three chains. The regression vectors and `check_testnets.py` are separate.
+
+### Build a transaction
 
 Run a single example from the repository root. With the checked-in settings these commands only print the signing input.
 
@@ -75,7 +83,7 @@ Replace `tron-native` with `eth-native`, `eth-transfer`, `tron-approve` or anoth
 
 ### Inspect or sign saved transaction bytes
 
-Use [Go `TestRawTransactions`](go/transactions/raw_transactions_test.go) or [Rust `raw_transactions`](rust/tests/transactions.rs). Copy a row, choose the network and signer, and paste your transaction into `raw`. Accepts hex with optional `0x` or standard Base64 with or without padding. Leave the signature empty and `broadcast` false for inspection. No `Call` or `params` are needed.
+In the same chain file, copy a row from the second table. For ETH or TRON, set the signer and paste your transaction into `raw` in Go or `Payload::Raw(...)` in Rust. Use hex with optional `0x` or standard Base64 with or without padding. Leave the signature empty and `broadcast` false for inspection. No `Call` or `params` are needed.
 
 ```sh
 (cd go && CHAINLAB_CASE=raw-tron-native go test -count=1 -v -run '^TestRawTransactions$' ./transactions)
@@ -99,8 +107,8 @@ TRON stores only part of the reference block ID and has no embedded chain ID. Co
 
 | Network | Parameters | Accepted address |
 | --- | --- | --- |
-| Shasta TRX and TRC-20 | Go `shastaParams`, Rust `Params::Shasta` | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
-| Sepolia ETH and ERC-20 | Go `eth.Params`, Rust `Params::Sepolia(eth::Params { … })` | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
+| Shasta TRX and TRC-20 | Go `shastaParams`, Rust `ShastaParams` | `T…` Base58Check, `41` + 40 hex digits, or 40 hex digits |
+| Sepolia ETH and ERC-20 | Go `eth.Params`, Rust `eth::Params` | 40 hex digits with optional `0x`. Case is ignored and the Ethereum checksum is unchecked. |
 
 For token transfers, edit the contract, recipient and amount in the row’s `Call`. Look for `a9059cbb` at the start of the transfer call data. The contract appears in TRON’s `contract_address` or Ethereum’s `to`. The recipient is encoded in the call data.
 

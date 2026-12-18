@@ -1,4 +1,7 @@
-use super::{ALICE, BOB, Result, Signature, decode_raw};
+use super::{
+    Result,
+    signing::{ALICE, BOB, Signature, decode_raw},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bitcoin::{Address, Network, consensus::serialize};
 use chainlab::{

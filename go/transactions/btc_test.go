@@ -121,11 +121,7 @@ func (c btcCase) run(t *testing.T, selected bool) {
 	var tx *btc.Transaction
 	var err error
 	if c.raw != "" {
-		data, e := decodeRaw(c.raw)
-		if e != nil {
-			t.Fatal(e)
-		}
-		tx, err = btc.Decode(data)
+		tx, err = btc.Decode(rawBytes(t, c.raw))
 	} else {
 		for i, in := range c.call.Inputs {
 			if i >= len(c.signers) || in.RedeemScript != nil {
