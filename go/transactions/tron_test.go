@@ -158,7 +158,6 @@ type shastaParams struct {
 func (c tronCase) caseName() string { return c.name }
 
 func (c tronCase) run(t *testing.T, selected bool) {
-	t.Helper()
 	owner, key := c.signer.resolve(t, tron.ParseAddress)
 	var tx *tron.Transaction
 	var err error

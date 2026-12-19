@@ -124,7 +124,6 @@ type ethCase struct {
 func (c ethCase) caseName() string { return c.name }
 
 func (c ethCase) run(t *testing.T, selected bool) {
-	t.Helper()
 	owner, key := c.signer.resolve(t, eth.ParseAddress)
 	var tx *eth.Transaction
 	var err error

@@ -16,6 +16,57 @@ Use Go 1.25+ and Rust 1.94.1+ with Cargo. Once dependencies are cached, the tran
 
 GoTRON's high-level transfer builder calls a node. We populate its generated types locally so the supplied block reference and clock determine the signing digest. ETH and TRON use go-ethereum's ABI package in Go and Alloy's Solidity bindings in Rust for token calls. The JSON views keep the hex fields used by the signing examples.
 
+## Running tests
+
+All Go and Rust tests run offline with the checked-in settings and never broadcast. Run these commands from the repository root.
+
+### Full test suites
+
+```sh
+(cd go && go test -count=1 ./...)
+(cd rust && cargo test --locked)
+```
+
+### Transaction suite only
+
+```sh
+(cd go && go test -count=1 ./transactions)
+(cd rust && cargo test --locked --test transactions)
+```
+
+To list all tests in the Rust `transactions` suite:
+
+```sh
+(cd rust && cargo test --locked --test transactions -- --list)
+```
+
+### One chain table or a single row
+
+Use the test names in [Transaction utility](#transaction-utility) to run a single builder or raw table with full output:
+
+```sh
+# Go: one chain table
+(cd go && go test -count=1 -v -run '^TestETHTransactions$' ./transactions)
+
+# Rust: one chain table
+(cd rust && cargo test --locked --test transactions eth::transactions -- --exact --nocapture)
+```
+
+To run one named row, set `CHAINLAB_CASE` alongside the matching chain test (required when `broadcast: true`). In Go, you can also run a single offline row with `-run '^TestName/case-name$'`:
+
+```sh
+# Go: single row (enables opt-in broadcast when broadcast: true)
+(cd go && CHAINLAB_CASE=eth-native go test -count=1 -v -run '^TestETHTransactions$' ./transactions)
+
+# Go: single row offline preview/signing only (never broadcasts)
+(cd go && go test -count=1 -v -run '^TestETHTransactions/eth-native$' ./transactions)
+
+# Rust: single row (enables opt-in broadcast when broadcast: true)
+(cd rust && CHAINLAB_CASE=eth-native cargo test --locked --test transactions eth::transactions -- --exact --nocapture)
+```
+
+Always pair `CHAINLAB_CASE` with the test that owns that row; otherwise the other tables fail because the case name does not match their rows.
+
 ## Testnet experiments
 
 Use **TRON Shasta** (TRONSCAN Shasta) for TRX and TRC-20 experiments and **Ethereum Sepolia** for ETH and ERC-20 experiments in both languages.
@@ -51,11 +102,11 @@ For a real testnet submission, check balances, contract address, token decimals 
 
 Open the chain file, edit a row and use your editor’s **Run Test** action beside that table. Each test runs only the table in its own chain file. In Rust, run `transactions()` to build transactions or `raw_transactions()` to load saved bytes or PSBTs. Go includes the chain in each test name.
 
-| Chain | Go | Rust |
+| Chain | Go | Rust (`--test transactions`) |
 | --- | --- | --- |
-| ETH and ERC-20 | [eth_test.go](go/transactions/eth_test.go) · `TestETHTransactions` / `TestETHRawTransactions` | [eth.rs](rust/tests/transactions/eth.rs) |
-| TRON and TRC-20 | [tron_test.go](go/transactions/tron_test.go) · `TestTRONTransactions` / `TestTRONRawTransactions` | [tron.rs](rust/tests/transactions/tron.rs) |
-| [Bitcoin PSBTs](#bitcoin-psbts) | [btc_test.go](go/transactions/btc_test.go) · `TestBTCTransactions` / `TestBTCRawTransactions` | [btc.rs](rust/tests/transactions/btc.rs) |
+| ETH and ERC-20 | [eth_test.go](go/transactions/eth_test.go) · `TestETHTransactions` / `TestETHRawTransactions` | [eth.rs](rust/tests/transactions/eth.rs) · `eth::transactions` / `eth::raw_transactions` |
+| TRON and TRC-20 | [tron_test.go](go/transactions/tron_test.go) · `TestTRONTransactions` / `TestTRONRawTransactions` | [tron.rs](rust/tests/transactions/tron.rs) · `tron::transactions` / `tron::raw_transactions` |
+| [Bitcoin PSBTs](#bitcoin-psbts) | [btc_test.go](go/transactions/btc_test.go) · `TestBTCTransactions` / `TestBTCRawTransactions` | [btc.rs](rust/tests/transactions/btc.rs) · `btc::transactions` / `btc::raw_transactions` |
 
 Copy a row in the chain's file and give it a unique name. Set its signer, call, network parameters, signature and broadcast flag. Each row is independent. Set `CHAINLAB_CASE` to the exact row name to run just that row, or leave it unset to run the whole table offline. The regression vectors and `check_testnets.py` are separate.
 

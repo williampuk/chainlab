@@ -1,15 +1,9 @@
-//! Edit the builder and saved transaction tables in transactions/{eth,tron,btc}.rs.
-#[path = "transactions/broadcast.rs"]
+//! Edit the builder and saved transaction tables in {eth,tron,btc}.rs.
 mod broadcast;
-#[path = "transactions/btc.rs"]
 mod btc;
-#[path = "transactions/decode.rs"]
 mod decode;
-#[path = "transactions/eth.rs"]
 mod eth;
-#[path = "transactions/signing.rs"]
 mod signing;
-#[path = "transactions/tron.rs"]
 mod tron;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
